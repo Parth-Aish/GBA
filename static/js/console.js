@@ -192,8 +192,336 @@ class ConsoleDB {
 }
 
 // ============================================================================
-// 2. OFFICIAL mGBA-WASM EMULATOR ADAPTER
+// 2. WEBGPU / WEBGL2 / 2D DISPLAY RENDERER & OFFICIAL mGBA-WASM ADAPTER
 // ============================================================================
+
+const WGSL_DISPLAY_SHADER = /* wgsl */ `
+struct Uniforms {
+  filterMode: f32,
+  _pad: f32,
+  outW: f32,
+  outH: f32,
+};
+
+@group(0) @binding(0) var texSampler: sampler;
+@group(0) @binding(1) var frameTex: texture_2d<f32>;
+@group(0) @binding(2) var<uniform> u: Uniforms;
+
+struct VSOut {
+  @builtin(position) pos: vec4f,
+  @location(0) uv: vec2f,
+};
+
+@vertex
+fn vsMain(@builtin(vertex_index) vid: u32) -> VSOut {
+  var positions = array<vec2f, 3>(
+    vec2f(-1.0, -1.0),
+    vec2f( 3.0, -1.0),
+    vec2f(-1.0,  3.0)
+  );
+  var uvs = array<vec2f, 3>(
+    vec2f(0.0, 1.0),
+    vec2f(2.0, 1.0),
+    vec2f(0.0, -1.0)
+  );
+  var out: VSOut;
+  out.pos = vec4f(positions[vid], 0.0, 1.0);
+  out.uv = uvs[vid];
+  return out;
+}
+
+@fragment
+fn fsMain(@location(0) uv: vec2f) -> @location(0) vec4f {
+  let clamped = clamp(uv, vec2f(0.0), vec2f(1.0));
+  var col = textureSample(frameTex, texSampler, clamped).rgb;
+  if (u.filterMode > 0.5 && u.filterMode < 1.5) {
+    // Subtle LCD subpixel grid
+    let cell = fract(clamped * vec2f(240.0, 160.0));
+    let gx = smoothstep(0.0, 0.12, cell.x) * (1.0 - smoothstep(0.88, 1.0, cell.x));
+    let gy = smoothstep(0.0, 0.12, cell.y) * (1.0 - smoothstep(0.88, 1.0, cell.y));
+    col = col * (0.82 + 0.18 * gx * gy);
+  } else if (u.filterMode >= 1.5) {
+    // Subtle CRT scanlines
+    let scan = 0.84 + 0.16 * sin(clamped.y * 160.0 * 6.2831853);
+    col = col * scan;
+  }
+  return vec4f(col, 1.0);
+}
+`;
+
+const GLSL_VS = `#version 300 es
+out vec2 vUv;
+void main() {
+  vec2 pos = vec2((gl_VertexID == 1) ? 3.0 : -1.0, (gl_VertexID == 2) ? 3.0 : -1.0);
+  vUv = vec2((gl_VertexID == 1) ? 2.0 : 0.0, (gl_VertexID == 2) ? -1.0 : 1.0);
+  gl_Position = vec4(pos, 0.0, 1.0);
+}`;
+
+const GLSL_FS = `#version 300 es
+precision mediump float;
+in vec2 vUv;
+uniform sampler2D uTex;
+uniform float uFilterMode;
+out vec4 fragColor;
+void main() {
+  vec2 uv = clamp(vUv, 0.0, 1.0);
+  vec3 col = texture(uTex, uv).rgb;
+  if (uFilterMode > 0.5 && uFilterMode < 1.5) {
+    vec2 cell = fract(uv * vec2(240.0, 160.0));
+    float gx = smoothstep(0.0, 0.12, cell.x) * (1.0 - smoothstep(0.88, 1.0, cell.x));
+    float gy = smoothstep(0.0, 0.12, cell.y) * (1.0 - smoothstep(0.88, 1.0, cell.y));
+    col *= (0.82 + 0.18 * gx * gy);
+  } else if (uFilterMode >= 1.5) {
+    float scan = 0.84 + 0.16 * sin(uv.y * 160.0 * 6.2831853);
+    col *= scan;
+  }
+  fragColor = vec4(col, 1.0);
+}`;
+
+class DisplayRenderer {
+  constructor(displayCanvas, lcdOverlayEl) {
+    this.canvas = displayCanvas;
+    this.lcdOverlayEl = lcdOverlayEl;
+    this.backendName = "Canvas2D";
+    this.gpu = null;
+    this.gl = null;
+    this.ctx2d = null;
+    this.lastOutW = 0;
+    this.lastOutH = 0;
+    this.lastFilter = -1;
+  }
+
+  async init() {
+    if (await this._initWebGPU()) {
+      this.backendName = "WebGPU";
+      return this.backendName;
+    }
+    if (this._initWebGL2()) {
+      this.backendName = "WebGL2";
+      return this.backendName;
+    }
+    this._initCanvas2D();
+    this.backendName = "Canvas2D";
+    return this.backendName;
+  }
+
+  async _initWebGPU() {
+    if (!navigator.gpu) return false;
+    try {
+      const adapter = await navigator.gpu.requestAdapter({ powerPreference: "high-performance" });
+      if (!adapter) return false;
+      const device = await adapter.requestDevice();
+      const context = this.canvas.getContext("webgpu");
+      if (!context) return false;
+
+      const format = navigator.gpu.getPreferredCanvasFormat();
+      context.configure({ device, format, alphaMode: "opaque" });
+
+      const texture = device.createTexture({
+        size: [240, 160],
+        format: "rgba8unorm",
+        usage:
+          GPUTextureUsage.TEXTURE_BINDING |
+          GPUTextureUsage.COPY_DST |
+          GPUTextureUsage.RENDER_ATTACHMENT,
+      });
+      const sampler = device.createSampler({ magFilter: "nearest", minFilter: "nearest" });
+      const uniformBuf = device.createBuffer({
+        size: 16,
+        usage: GPUBufferUsage.UNIFORM | GPUBufferUsage.COPY_DST,
+      });
+
+      const shader = device.createShaderModule({ code: WGSL_DISPLAY_SHADER });
+      const pipeline = device.createRenderPipeline({
+        layout: "auto",
+        vertex: { module: shader, entryPoint: "vsMain" },
+        fragment: { module: shader, entryPoint: "fsMain", targets: [{ format }] },
+        primitive: { topology: "triangle-list" },
+      });
+      const bindGroup = device.createBindGroup({
+        layout: pipeline.getBindGroupLayout(0),
+        entries: [
+          { binding: 0, resource: sampler },
+          { binding: 1, resource: texture.createView() },
+          { binding: 2, resource: { buffer: uniformBuf } },
+        ],
+      });
+
+      device.lost.then(() => {
+        this.gpu = null;
+        if (this._initWebGL2()) this.backendName = "WebGL2";
+        else {
+          this._initCanvas2D();
+          this.backendName = "Canvas2D";
+        }
+      });
+
+      this.gpu = {
+        device,
+        context,
+        texture,
+        uniformBuf,
+        uniformData: new Float32Array(4),
+        pipeline,
+        bindGroup,
+      };
+      return true;
+    } catch {
+      return false;
+    }
+  }
+
+  _initWebGL2() {
+    try {
+      const gl = this.canvas.getContext("webgl2", {
+        alpha: false,
+        antialias: false,
+        depth: false,
+        stencil: false,
+        desynchronized: true,
+        preserveDrawingBuffer: false,
+      });
+      if (!gl) return false;
+
+      const compile = (type, src) => {
+        const s = gl.createShader(type);
+        gl.shaderSource(s, src);
+        gl.compileShader(s);
+        if (!gl.getShaderParameter(s, gl.COMPILE_STATUS)) return null;
+        return s;
+      };
+      const vs = compile(gl.VERTEX_SHADER, GLSL_VS);
+      const fs = compile(gl.FRAGMENT_SHADER, GLSL_FS);
+      if (!vs || !fs) return false;
+      const prog = gl.createProgram();
+      gl.attachShader(prog, vs);
+      gl.attachShader(prog, fs);
+      gl.linkProgram(prog);
+      if (!gl.getProgramParameter(prog, gl.LINK_STATUS)) return false;
+
+      const vao = gl.createVertexArray();
+      const tex = gl.createTexture();
+      gl.bindTexture(gl.TEXTURE_2D, tex);
+      gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MIN_FILTER, gl.NEAREST);
+      gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MAG_FILTER, gl.NEAREST);
+      gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_S, gl.CLAMP_TO_EDGE);
+      gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_T, gl.CLAMP_TO_EDGE);
+      gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA, 240, 160, 0, gl.RGBA, gl.UNSIGNED_BYTE, null);
+
+      this.gl = {
+        gl,
+        prog,
+        vao,
+        tex,
+        uFilter: gl.getUniformLocation(prog, "uFilterMode"),
+      };
+      return true;
+    } catch {
+      return false;
+    }
+  }
+
+  _initCanvas2D() {
+    this.ctx2d = this.canvas.getContext("2d", { alpha: false, desynchronized: true });
+    if (this.ctx2d) this.ctx2d.imageSmoothingEnabled = false;
+  }
+
+  _syncOutputSize(isGpuShader) {
+    if (!isGpuShader) {
+      if (this.canvas.width !== 240 || this.canvas.height !== 160) {
+        this.canvas.width = 240;
+        this.canvas.height = 160;
+      }
+      return;
+    }
+    const rect = this.canvas.getBoundingClientRect();
+    if (rect.width <= 0 || rect.height <= 0) return;
+    const dpr = Math.min(window.devicePixelRatio || 1, 2);
+    const w = Math.min(1440, Math.max(240, Math.round(rect.width * dpr)));
+    const h = Math.min(960, Math.max(160, Math.round(rect.height * dpr)));
+    if (this.canvas.width !== w || this.canvas.height !== h) {
+      this.canvas.width = w;
+      this.canvas.height = h;
+    }
+  }
+
+  present(sourceCanvas, filterMode = 0) {
+    if (this.gpu) {
+      this._syncOutputSize(true);
+      this.lcdOverlayEl?.classList.add("hidden");
+      const { device, context, texture, uniformBuf, uniformData, pipeline, bindGroup } = this.gpu;
+      try {
+        device.queue.copyExternalImageToTexture(
+          { source: sourceCanvas },
+          { texture },
+          { width: 240, height: 160 }
+        );
+        if (
+          this.lastFilter !== filterMode ||
+          this.lastOutW !== this.canvas.width ||
+          this.lastOutH !== this.canvas.height
+        ) {
+          uniformData[0] = filterMode;
+          uniformData[2] = this.canvas.width;
+          uniformData[3] = this.canvas.height;
+          device.queue.writeBuffer(uniformBuf, 0, uniformData);
+          this.lastFilter = filterMode;
+          this.lastOutW = this.canvas.width;
+          this.lastOutH = this.canvas.height;
+        }
+        const encoder = device.createCommandEncoder();
+        const pass = encoder.beginRenderPass({
+          colorAttachments: [
+            {
+              view: context.getCurrentTexture().createView(),
+              loadOp: "clear",
+              clearValue: { r: 0, g: 0, b: 0, a: 1 },
+              storeOp: "store",
+            },
+          ],
+        });
+        pass.setPipeline(pipeline);
+        pass.setBindGroup(0, bindGroup);
+        pass.draw(3);
+        pass.end();
+        device.queue.submit([encoder.finish()]);
+        return;
+      } catch {
+        this.gpu = null;
+        if (this._initWebGL2()) this.backendName = "WebGL2";
+        else {
+          this._initCanvas2D();
+          this.backendName = "Canvas2D";
+        }
+      }
+    }
+
+    if (this.gl) {
+      this._syncOutputSize(true);
+      this.lcdOverlayEl?.classList.add("hidden");
+      const { gl, prog, vao, tex, uFilter } = this.gl;
+      gl.viewport(0, 0, this.canvas.width, this.canvas.height);
+      gl.useProgram(prog);
+      gl.bindVertexArray(vao);
+      gl.activeTexture(gl.TEXTURE0);
+      gl.bindTexture(gl.TEXTURE_2D, tex);
+      gl.texSubImage2D(gl.TEXTURE_2D, 0, 0, 0, gl.RGBA, gl.UNSIGNED_BYTE, sourceCanvas);
+      gl.uniform1f(uFilter, filterMode);
+      gl.drawArrays(gl.TRIANGLES, 0, 3);
+      return;
+    }
+
+    if (this.ctx2d) {
+      this._syncOutputSize(false);
+      this.ctx2d.imageSmoothingEnabled = false;
+      this.ctx2d.drawImage(sourceCanvas, 0, 0, 240, 160);
+      if (this.lcdOverlayEl) {
+        this.lcdOverlayEl.classList.toggle("hidden", filterMode === 0);
+        this.lcdOverlayEl.classList.toggle("is-scanlines", filterMode === 2);
+      }
+    }
+  }
+}
 
 class EmulatorAdapter {
   constructor(canvas, onFrameCallback) {
@@ -447,6 +775,7 @@ const el = {
   heroStateTime: document.getElementById("hero-state-time"),
   romFileInput: document.getElementById("rom-file-input"),
   gameStage: document.getElementById("game-stage"),
+  emuCanvas: document.getElementById("gba-emu-canvas"),
   canvas: document.getElementById("gba-canvas"),
   lcdOverlay: document.getElementById("lcd-overlay"),
   hudFps: document.getElementById("hud-fps"),
@@ -462,12 +791,14 @@ const el = {
   ccSubRewind: document.getElementById("cc-sub-rewind"),
   ccSubSpeed: document.getElementById("cc-sub-speed"),
   ccSubFilter: document.getElementById("cc-sub-filter"),
+  ccSubFps: document.getElementById("cc-sub-fps"),
   ccSubMute: document.getElementById("cc-sub-mute"),
   ccIconVault: document.getElementById("cc-icon-vault"),
   ccSubVault: document.getElementById("cc-sub-vault"),
   ccCards: Array.from(document.querySelectorAll("#cc-actions .cc-card")),
   vaultPinModal: document.getElementById("vault-pin-modal"),
   vaultPinDigits: Array.from(document.querySelectorAll("#vault-pin-row .pin-digit")),
+  vaultPinKeys: Array.from(document.querySelectorAll("#vault-pin-keypad .pin-key")),
   vaultPinError: document.getElementById("vault-pin-error"),
   vaultPinCancel: document.getElementById("vault-pin-cancel"),
   vaultPinSubmit: document.getElementById("vault-pin-submit"),
@@ -489,11 +820,17 @@ const el = {
 };
 
 const FILTER_MODES = ["Pixel Crisp", "Subtle LCD Grid", "CRT Scanlines"];
+const FPS_MODES = ["Detailed", "Compact", "Hidden"];
 
 const state = {
   booted: false,
   screen: "home", // "home" | "playing" | "menu"
   activeTab: "all", // "all" | "homebrew" | "user"
+  homeZone: "carousel", // "topbar" | "carousel" | "hero"
+  topbarIdx: 0,
+  heroBtnIdx: 0,
+  pinFocusIdx: 0,
+  vaultModalIdx: 0,
   roms: [],
   vaultGames: [],
   selectedIndex: 0,
@@ -503,6 +840,7 @@ const state = {
   speed: 1,
   rewinding: false,
   filterIdx: 0,
+  fpsModeIdx: 0, // 0: Detailed (FPS + ms + GPU), 1: Compact (FPS), 2: Hidden
   muted: false,
   sfxOn: true,
   keyboardMask: 0,
@@ -512,10 +850,23 @@ const state = {
   prevMenuHome: false,
   fpsFrames: 0,
   fpsLastTs: performance.now(),
+  lastVideoFrameTs: performance.now(),
+  emaFrameMs: 16.67,
 };
 
-const emu = new EmulatorAdapter(el.canvas, () => {
+const renderer = new DisplayRenderer(el.canvas, el.lcdOverlay);
+
+const emu = new EmulatorAdapter(el.emuCanvas, () => {
+  const now = performance.now();
+  const dt = now - state.lastVideoFrameTs;
+  state.lastVideoFrameTs = now;
+  if (dt > 1 && dt < 200) {
+    state.emaFrameMs = state.emaFrameMs * 0.85 + dt * 0.15;
+  }
   state.fpsFrames++;
+  if (state.screen === "playing") {
+    renderer.present(el.emuCanvas, state.filterIdx);
+  }
 });
 
 // ============================================================================
@@ -929,13 +1280,26 @@ function updateControlCenterUI() {
 
   const filterName = FILTER_MODES[state.filterIdx];
   el.ccSubFilter.textContent = filterName;
-  el.lcdOverlay.classList.toggle("hidden", state.filterIdx === 0);
-  el.lcdOverlay.classList.toggle("is-scanlines", state.filterIdx === 2);
+  if (renderer.backendName === "Canvas2D") {
+    el.lcdOverlay.classList.toggle("hidden", state.filterIdx === 0);
+    el.lcdOverlay.classList.toggle("is-scanlines", state.filterIdx === 2);
+  } else {
+    el.lcdOverlay.classList.add("hidden");
+  }
+  if (state.screen === "menu" || state.screen === "playing") {
+    renderer.present(el.emuCanvas, state.filterIdx);
+  }
+
+  if (el.ccSubFps) el.ccSubFps.textContent = FPS_MODES[state.fpsModeIdx];
+  if (el.hudFps) {
+    el.hudFps.classList.toggle("hidden", state.fpsModeIdx === 2);
+  }
 
   el.ccSubMute.textContent = state.muted ? "Muted" : "Unmuted";
   const unlocked = vault.isUnlocked();
   if (el.ccIconVault) el.ccIconVault.textContent = unlocked ? "🔓" : "🔒";
   if (el.ccSubVault) el.ccSubVault.textContent = unlocked ? "Open Vault" : "Locked";
+  applyControllerFocusRing();
 }
 
 async function executeControlAction(action) {
@@ -989,6 +1353,11 @@ async function executeControlAction(action) {
       break;
     case "filter":
       state.filterIdx = (state.filterIdx + 1) % FILTER_MODES.length;
+      sfx.playMove(1);
+      updateControlCenterUI();
+      break;
+    case "fps":
+      state.fpsModeIdx = (state.fpsModeIdx + 1) % FPS_MODES.length;
       sfx.playMove(1);
       updateControlCenterUI();
       break;
@@ -1135,12 +1504,212 @@ function pollGamepad() {
 
 const TAB_ORDER = ["all", "homebrew", "user"];
 
+function getTopbarButtons() {
+  return [...el.sysTabs, el.vaultBtn, el.sfxToggleBtn].filter(Boolean);
+}
+
+function getHeroButtons() {
+  return [el.heroPrimaryBtn, el.heroSecondaryBtn].filter(
+    (b) => b && !b.classList.contains("hidden")
+  );
+}
+
+function getPinModalTargets() {
+  return [...el.vaultPinKeys, el.vaultPinCancel, el.vaultPinSubmit].filter(Boolean);
+}
+
+function getVaultModalTargets() {
+  return [
+    el.vaultSyncBtn,
+    el.vaultLockBtn,
+    el.vaultRomInput?.closest("label"),
+    el.vaultCoverInput?.closest("label"),
+    el.vaultCloseBtn,
+    el.vaultUploadBtn,
+  ].filter(Boolean);
+}
+
+function applyControllerFocusRing() {
+  document.querySelectorAll(".is-controller-focused").forEach((n) => {
+    n.classList.remove("is-controller-focused");
+  });
+
+  if (el.vaultPinModal && !el.vaultPinModal.classList.contains("hidden")) {
+    const targets = getPinModalTargets();
+    if (targets.length > 0) {
+      state.pinFocusIdx = ((state.pinFocusIdx % targets.length) + targets.length) % targets.length;
+      targets[state.pinFocusIdx].classList.add("is-controller-focused");
+    }
+    return;
+  }
+
+  if (el.vaultModal && !el.vaultModal.classList.contains("hidden")) {
+    const targets = getVaultModalTargets();
+    if (targets.length > 0) {
+      state.vaultModalIdx = ((state.vaultModalIdx % targets.length) + targets.length) % targets.length;
+      targets[state.vaultModalIdx].classList.add("is-controller-focused");
+    }
+    return;
+  }
+
+  if (state.screen === "home") {
+    if (state.homeZone === "topbar") {
+      const top = getTopbarButtons();
+      if (top.length > 0) {
+        state.topbarIdx = ((state.topbarIdx % top.length) + top.length) % top.length;
+        top[state.topbarIdx].classList.add("is-controller-focused");
+      }
+    } else if (state.homeZone === "hero") {
+      const heroBtns = getHeroButtons();
+      if (heroBtns.length > 0) {
+        state.heroBtnIdx = ((state.heroBtnIdx % heroBtns.length) + heroBtns.length) % heroBtns.length;
+        heroBtns[state.heroBtnIdx].classList.add("is-controller-focused");
+      }
+    }
+  } else if (state.screen === "menu") {
+    const card = el.ccCards[state.ccIndex];
+    if (card) card.classList.add("is-controller-focused");
+  }
+}
+
+function pressPinKey(key) {
+  if (key === "ok") {
+    submitVaultPin();
+    return;
+  }
+  if (key === "del") {
+    for (let i = el.vaultPinDigits.length - 1; i >= 0; i--) {
+      if (el.vaultPinDigits[i].value) {
+        el.vaultPinDigits[i].value = "";
+        break;
+      }
+    }
+    sfx.playBack();
+    return;
+  }
+  if (/^\d$/.test(key)) {
+    const emptyIdx = el.vaultPinDigits.findIndex((d) => !d.value);
+    const targetIdx = emptyIdx >= 0 ? emptyIdx : el.vaultPinDigits.length - 1;
+    el.vaultPinDigits[targetIdx].value = key;
+    sfx.playMove(1);
+    if (targetIdx === el.vaultPinDigits.length - 1) {
+      submitVaultPin();
+    }
+  }
+}
+
 function handleMenuNavigationEdges(mask) {
   const rising = mask & ~state.prevMergedMask;
   state.prevMergedMask = mask;
   if (!rising) return;
 
+  // 1. PIN Modal full phone / D-pad control
+  if (el.vaultPinModal && !el.vaultPinModal.classList.contains("hidden")) {
+    const targets = getPinModalTargets();
+    const total = targets.length;
+    if (rising & GBA_KEY.LEFT) {
+      state.pinFocusIdx = (state.pinFocusIdx - 1 + total) % total;
+      sfx.playMove(-1);
+    } else if (rising & GBA_KEY.RIGHT) {
+      state.pinFocusIdx = (state.pinFocusIdx + 1) % total;
+      sfx.playMove(1);
+    } else if (rising & GBA_KEY.UP) {
+      state.pinFocusIdx = (state.pinFocusIdx - 3 + total) % total;
+      sfx.playMove(-1);
+    } else if (rising & GBA_KEY.DOWN) {
+      state.pinFocusIdx = (state.pinFocusIdx + 3) % total;
+      sfx.playMove(1);
+    } else if (rising & GBA_KEY.A) {
+      targets[state.pinFocusIdx]?.click();
+    } else if (rising & GBA_KEY.B) {
+      const hasDigits = el.vaultPinDigits.some((d) => d.value);
+      if (hasDigits) pressPinKey("del");
+      else closeVaultModals();
+    }
+    applyControllerFocusRing();
+    return;
+  }
+
+  // 2. Vault Manager Modal full phone / D-pad control
+  if (el.vaultModal && !el.vaultModal.classList.contains("hidden")) {
+    const targets = getVaultModalTargets();
+    const total = targets.length;
+    if (rising & (GBA_KEY.LEFT | GBA_KEY.UP)) {
+      state.vaultModalIdx = (state.vaultModalIdx - 1 + total) % total;
+      sfx.playMove(-1);
+    } else if (rising & (GBA_KEY.RIGHT | GBA_KEY.DOWN)) {
+      state.vaultModalIdx = (state.vaultModalIdx + 1) % total;
+      sfx.playMove(1);
+    } else if (rising & GBA_KEY.A) {
+      targets[state.vaultModalIdx]?.click();
+    } else if (rising & GBA_KEY.B) {
+      closeVaultModals();
+      sfx.playBack();
+    }
+    applyControllerFocusRing();
+    return;
+  }
+
+  // 3. Home Dashboard 3-zone navigation (topbar <-> carousel <-> hero)
   if (state.screen === "home") {
+    if (rising & GBA_KEY.L) {
+      const idx = (TAB_ORDER.indexOf(state.activeTab) - 1 + TAB_ORDER.length) % TAB_ORDER.length;
+      switchTab(TAB_ORDER[idx]);
+      applyControllerFocusRing();
+      return;
+    }
+    if (rising & GBA_KEY.R) {
+      const idx = (TAB_ORDER.indexOf(state.activeTab) + 1) % TAB_ORDER.length;
+      switchTab(TAB_ORDER[idx]);
+      applyControllerFocusRing();
+      return;
+    }
+    if (rising & GBA_KEY.SELECT) {
+      openVaultUi();
+      return;
+    }
+    if (rising & GBA_KEY.START) {
+      activateSelectedTile();
+      return;
+    }
+
+    if (state.homeZone === "topbar") {
+      const top = getTopbarButtons();
+      if (rising & GBA_KEY.LEFT) {
+        state.topbarIdx = (state.topbarIdx - 1 + top.length) % top.length;
+        sfx.playMove(-1);
+      } else if (rising & GBA_KEY.RIGHT) {
+        state.topbarIdx = (state.topbarIdx + 1) % top.length;
+        sfx.playMove(1);
+      } else if (rising & GBA_KEY.DOWN) {
+        state.homeZone = "carousel";
+        sfx.playMove(0);
+      } else if (rising & GBA_KEY.A) {
+        top[state.topbarIdx]?.click();
+      }
+      applyControllerFocusRing();
+      return;
+    }
+
+    if (state.homeZone === "hero") {
+      const heroBtns = getHeroButtons();
+      if (rising & GBA_KEY.LEFT) {
+        state.heroBtnIdx = (state.heroBtnIdx - 1 + heroBtns.length) % heroBtns.length;
+        sfx.playMove(-1);
+      } else if (rising & GBA_KEY.RIGHT) {
+        state.heroBtnIdx = (state.heroBtnIdx + 1) % heroBtns.length;
+        sfx.playMove(1);
+      } else if (rising & (GBA_KEY.UP | GBA_KEY.B)) {
+        state.homeZone = "carousel";
+        sfx.playMove(0);
+      } else if (rising & GBA_KEY.A) {
+        heroBtns[state.heroBtnIdx]?.click();
+      }
+      applyControllerFocusRing();
+      return;
+    }
+
+    // Default zone: "carousel"
     const items = getCarouselItems();
     if (rising & GBA_KEY.LEFT) {
       state.selectedIndex = (state.selectedIndex - 1 + items.length) % items.length;
@@ -1150,22 +1719,24 @@ function handleMenuNavigationEdges(mask) {
       state.selectedIndex = (state.selectedIndex + 1) % items.length;
       sfx.playMove(1);
       renderDashboard();
-    } else if (rising & GBA_KEY.L) {
-      const idx = (TAB_ORDER.indexOf(state.activeTab) - 1 + TAB_ORDER.length) % TAB_ORDER.length;
-      switchTab(TAB_ORDER[idx]);
-    } else if (rising & GBA_KEY.R) {
-      const idx = (TAB_ORDER.indexOf(state.activeTab) + 1) % TAB_ORDER.length;
-      switchTab(TAB_ORDER[idx]);
+    } else if (rising & GBA_KEY.UP) {
+      state.homeZone = "topbar";
+      sfx.playMove(0);
+    } else if (rising & GBA_KEY.DOWN) {
+      state.homeZone = "hero";
+      state.heroBtnIdx = 0;
+      sfx.playMove(0);
     } else if (rising & GBA_KEY.A) {
       activateSelectedTile();
     }
+    applyControllerFocusRing();
   } else if (state.screen === "menu") {
     const total = el.ccCards.length;
-    if (rising & GBA_KEY.LEFT) {
+    if (rising & (GBA_KEY.LEFT | GBA_KEY.UP)) {
       state.ccIndex = (state.ccIndex - 1 + total) % total;
       sfx.playMove(-1);
       updateControlCenterUI();
-    } else if (rising & GBA_KEY.RIGHT) {
+    } else if (rising & (GBA_KEY.RIGHT | GBA_KEY.DOWN)) {
       state.ccIndex = (state.ccIndex + 1) % total;
       sfx.playMove(1);
       updateControlCenterUI();
@@ -1178,7 +1749,7 @@ function handleMenuNavigationEdges(mask) {
 }
 
 // ============================================================================
-// 8. MAIN LOOP (PARTICLES + INPUT FUSION + FPS TELEMETRY)
+// 8. MAIN LOOP (PARTICLES + INPUT FUSION + FPS / FRAME-TIME TELEMETRY)
 // ============================================================================
 
 function tick(now) {
@@ -1196,8 +1767,14 @@ function tick(now) {
 
   if (state.screen === "playing") {
     emu.setKeys(merged);
-    if (now - state.fpsLastTs >= 1000) {
-      el.hudFps.textContent = `${state.fpsFrames} FPS`;
+    if (now - state.fpsLastTs >= 500) {
+      const elapsedSec = (now - state.fpsLastTs) / 1000;
+      const fps = Math.round(state.fpsFrames / Math.max(0.1, elapsedSec));
+      if (state.fpsModeIdx === 0) {
+        el.hudFps.textContent = `${fps} FPS · ${state.emaFrameMs.toFixed(1)}ms · ${renderer.backendName}`;
+      } else if (state.fpsModeIdx === 1) {
+        el.hudFps.textContent = `${fps} FPS`;
+      }
       state.fpsFrames = 0;
       state.fpsLastTs = now;
     }
@@ -1317,6 +1894,11 @@ el.hudMenuBtn.addEventListener("click", () => {
   if (state.screen === "playing") openControlCenter();
 });
 
+el.hudFps?.addEventListener("click", () => {
+  state.fpsModeIdx = (state.fpsModeIdx + 1) % FPS_MODES.length;
+  updateControlCenterUI();
+});
+
 window.addEventListener("dragover", (ev) => {
   ev.preventDefault();
   el.dashboard.classList.add("drag-over");
@@ -1358,18 +1940,22 @@ function updateVaultBadge() {
 function closeVaultModals() {
   el.vaultPinModal?.classList.add("hidden");
   el.vaultModal?.classList.add("hidden");
+  applyControllerFocusRing();
 }
 
 function openVaultUi() {
   if (vault.isUnlocked()) {
     el.vaultUidLabel.textContent = `Anonymous Auth · UID ${vault.getUid().slice(0, 10) || "active"}`;
+    state.vaultModalIdx = 0;
     el.vaultModal?.classList.remove("hidden");
   } else {
     el.vaultPinError.textContent = "";
     el.vaultPinDigits.forEach((d) => (d.value = ""));
+    state.pinFocusIdx = 0;
     el.vaultPinModal?.classList.remove("hidden");
     el.vaultPinDigits[0]?.focus();
   }
+  applyControllerFocusRing();
 }
 
 async function syncVaultGames() {
@@ -1450,6 +2036,12 @@ el.vaultPinDigits.forEach((input, idx) => {
     } else if (ev.key === "Enter") {
       submitVaultPin();
     }
+  });
+});
+
+el.vaultPinKeys.forEach((btn) => {
+  btn.addEventListener("click", () => {
+    pressPinKey(btn.dataset.pinKey);
   });
 });
 
@@ -1541,15 +2133,16 @@ el.vaultUploadBtn?.addEventListener("click", async () => {
   }
 });
 
-// Boot Console OS & initialize mGBA WASM runtime
+// Boot Console OS & initialize WebGPU/WebGL2/2D Renderer + mGBA WASM runtime
 (async () => {
   try {
     if (!window.crossOriginIsolated) {
       showToast("Warning: crossOriginIsolated is false (COOP/COEP required)", false);
     }
+    const backend = await renderer.init();
     await emu.init();
     const ver = emu.mod?.version;
-    el.coreBadge.textContent = ver ? `${ver.projectName} ${ver.projectVersion}` : "mGBA WASM";
+    el.coreBadge.textContent = ver ? `${ver.projectName} ${ver.projectVersion} · ${backend}` : `mGBA · ${backend}`;
     el.coreBadge.classList.add("pill-live");
   } catch (err) {
     console.error("mGBA init error:", err);

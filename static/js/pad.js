@@ -31,6 +31,7 @@ const el = {
   transportBadge: document.getElementById("pad-transport-badge"),
   fullscreenBtn: document.getElementById("fullscreen-btn"),
   dpadZone: document.getElementById("dpad-zone"),
+  dpadWing: document.querySelector(".pad-wing-left"),
   dpadArms: {
     up: document.querySelector(".dpad-up"),
     right: document.querySelector(".dpad-right"),
@@ -38,6 +39,7 @@ const el = {
     left: document.querySelector(".dpad-left"),
   },
   faceZone: document.getElementById("face-zone"),
+  faceWing: document.querySelector(".pad-wing-right"),
   btnA: document.getElementById("btn-a"),
   btnB: document.getElementById("btn-b"),
   btnL: document.getElementById("btn-l"),
@@ -138,14 +140,16 @@ function recomputeDpadMask() {
   syncInputState();
 }
 
-el.dpadZone.addEventListener("pointerdown", (ev) => {
+const dpadSurface = el.dpadWing || el.dpadZone;
+
+dpadSurface.addEventListener("pointerdown", (ev) => {
   ev.preventDefault();
-  try { el.dpadZone.setPointerCapture(ev.pointerId); } catch {}
+  try { dpadSurface.setPointerCapture(ev.pointerId); } catch {}
   dpadPointers.set(ev.pointerId, dpadDirectionFromPoint(ev.clientX, ev.clientY));
   recomputeDpadMask();
 });
 
-el.dpadZone.addEventListener("pointermove", (ev) => {
+dpadSurface.addEventListener("pointermove", (ev) => {
   if (!dpadPointers.has(ev.pointerId)) return;
   ev.preventDefault();
   dpadPointers.set(ev.pointerId, dpadDirectionFromPoint(ev.clientX, ev.clientY));
@@ -158,9 +162,9 @@ function releaseDpadPointer(ev) {
   recomputeDpadMask();
 }
 
-el.dpadZone.addEventListener("pointerup", releaseDpadPointer);
-el.dpadZone.addEventListener("pointercancel", releaseDpadPointer);
-el.dpadZone.addEventListener("lostpointercapture", releaseDpadPointer);
+dpadSurface.addEventListener("pointerup", releaseDpadPointer);
+dpadSurface.addEventListener("pointercancel", releaseDpadPointer);
+dpadSurface.addEventListener("lostpointercapture", releaseDpadPointer);
 
 // ============================================================================
 // 2. MULTI-POINTER FACE BUTTONS (GENEROUS HIT CIRCLES + SEAMLESS B+A SLIDES)
@@ -191,14 +195,16 @@ function recomputeFaceMask() {
   syncInputState();
 }
 
-el.faceZone.addEventListener("pointerdown", (ev) => {
+const faceSurface = el.faceWing || el.faceZone;
+
+faceSurface.addEventListener("pointerdown", (ev) => {
   ev.preventDefault();
-  try { el.faceZone.setPointerCapture(ev.pointerId); } catch {}
+  try { faceSurface.setPointerCapture(ev.pointerId); } catch {}
   facePointers.set(ev.pointerId, faceMaskFromPoint(ev.clientX, ev.clientY));
   recomputeFaceMask();
 });
 
-el.faceZone.addEventListener("pointermove", (ev) => {
+faceSurface.addEventListener("pointermove", (ev) => {
   if (!facePointers.has(ev.pointerId)) return;
   ev.preventDefault();
   facePointers.set(ev.pointerId, faceMaskFromPoint(ev.clientX, ev.clientY));
@@ -211,9 +217,9 @@ function releaseFacePointer(ev) {
   recomputeFaceMask();
 }
 
-el.faceZone.addEventListener("pointerup", releaseFacePointer);
-el.faceZone.addEventListener("pointercancel", releaseFacePointer);
-el.faceZone.addEventListener("lostpointercapture", releaseFacePointer);
+faceSurface.addEventListener("pointerup", releaseFacePointer);
+faceSurface.addEventListener("pointercancel", releaseFacePointer);
+faceSurface.addEventListener("lostpointercapture", releaseFacePointer);
 
 // ============================================================================
 // 3. SHOULDERS (L / R) + SELECT / START + PS HOME
@@ -257,6 +263,26 @@ el.homeBtn.addEventListener("pointerdown", (ev) => {
   vibrateTap();
   net.sendControl("home");
 });
+
+// Prevent browser touch scrolling/zooming across the entire gamepad surface
+document.addEventListener(
+  "touchstart",
+  (ev) => {
+    if (!el.padSurface.classList.contains("hidden") && !ev.target.closest(".beam-btn, .tel-btn, input")) {
+      ev.preventDefault();
+    }
+  },
+  { passive: false }
+);
+document.addEventListener(
+  "touchmove",
+  (ev) => {
+    if (!el.padSurface.classList.contains("hidden")) {
+      ev.preventDefault();
+    }
+  },
+  { passive: false }
+);
 
 // ============================================================================
 // 4. FULLSCREEN LANDSCAPE LOCK & CHUNKED ROM BEAMER

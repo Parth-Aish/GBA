@@ -83,15 +83,18 @@
       </div>
 
       <div class="hero-hints">
-        <span><kbd>←</kbd><kbd>→</kbd> Browse</span>
+        <span><kbd>↑</kbd><kbd>↓</kbd><kbd>←</kbd><kbd>→</kbd> Navigate All UI</span>
         <span><kbd>Q</kbd><kbd>E</kbd> / <kbd>L</kbd><kbd>R</kbd> Switch Tab</span>
-        <span><kbd>Enter</kbd> / <kbd>A</kbd> Play</span>
+        <span><kbd>Enter</kbd> / <kbd>A</kbd> Select</span>
         <span><kbd>Esc</kbd> / <kbd>Home</kbd> Control Center</span>
       </div>
     </section>
 
     <input id="rom-file-input" type="file" accept=".gba,.bin" hidden />
   </main>
+
+  <!-- Hidden 240x160 source canvas driven by mGBA, presented via WebGPU / WebGL2 / 2D -->
+  <canvas id="gba-emu-canvas" class="emu-source-canvas" width="240" height="160" aria-hidden="true"></canvas>
 
   <!-- Fullscreen Emulation Stage -->
   <section id="game-stage" class="game-stage hidden" aria-label="Game Screen">
@@ -101,7 +104,7 @@
     </div>
 
     <div class="stage-hud">
-      <span id="hud-fps" class="hud-chip">60 FPS</span>
+      <button id="hud-fps" class="hud-chip hud-btn" type="button" title="Toggle FPS / Frame-Time Readout">60 FPS</button>
       <span id="hud-speed" class="hud-chip">1x</span>
       <span id="hud-transport" class="hud-chip">Local</span>
       <button id="hud-menu-btn" class="hud-chip hud-btn" type="button">Esc · Control Center</button>
@@ -154,6 +157,11 @@
           <span class="cc-label">Display</span>
           <span class="cc-sub" id="cc-sub-filter">Pixel Crisp</span>
         </button>
+        <button class="cc-card" data-action="fps" type="button">
+          <span class="cc-icon">⏱</span>
+          <span class="cc-label">FPS Readout</span>
+          <span class="cc-sub" id="cc-sub-fps">On</span>
+        </button>
         <button class="cc-card" data-action="mute" type="button">
           <span class="cc-icon">🔊</span>
           <span class="cc-label">Audio</span>
@@ -186,6 +194,20 @@
         <input class="pin-digit" type="password" inputmode="numeric" maxlength="1" pattern="[0-9]*" autocomplete="off" aria-label="PIN Digit 4" />
       </div>
       <div id="vault-pin-error" class="modal-error" role="alert"></div>
+      <div id="vault-pin-keypad" class="pin-keypad" aria-label="On-screen PIN Keypad">
+        <button class="pin-key" data-pin-key="1" type="button">1</button>
+        <button class="pin-key" data-pin-key="2" type="button">2</button>
+        <button class="pin-key" data-pin-key="3" type="button">3</button>
+        <button class="pin-key" data-pin-key="4" type="button">4</button>
+        <button class="pin-key" data-pin-key="5" type="button">5</button>
+        <button class="pin-key" data-pin-key="6" type="button">6</button>
+        <button class="pin-key" data-pin-key="7" type="button">7</button>
+        <button class="pin-key" data-pin-key="8" type="button">8</button>
+        <button class="pin-key" data-pin-key="9" type="button">9</button>
+        <button class="pin-key pin-key-fn" data-pin-key="del" type="button">⌫</button>
+        <button class="pin-key" data-pin-key="0" type="button">0</button>
+        <button class="pin-key pin-key-fn" data-pin-key="ok" type="button">OK</button>
+      </div>
       <div class="modal-actions">
         <button id="vault-pin-cancel" class="btn btn-ghost" type="button">Cancel</button>
         <button id="vault-pin-submit" class="btn btn-primary" type="button">Unlock</button>

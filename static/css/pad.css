@@ -111,7 +111,7 @@ body {
   color: #fb7185;
 }
 
-/* DualSense Landscape Surface with subtle lightbar accents */
+/* DualSense Landscape Surface with strict touch-gesture lock */
 .pad-surface {
   width: 100%;
   height: 100%;
@@ -119,7 +119,30 @@ body {
   flex-direction: column;
   padding: max(8px, env(safe-area-inset-top)) max(14px, env(safe-area-inset-right)) max(10px, env(safe-area-inset-bottom)) max(14px, env(safe-area-inset-left));
   gap: 8px;
+  touch-action: none;
+  user-select: none;
+  -webkit-user-select: none;
+  -webkit-touch-callout: none;
   box-shadow: inset 0 2px 18px rgba(56, 189, 248, 0.22);
+}
+
+.pad-surface *,
+.dpad-zone,
+.face-zone,
+.shoulder-btn,
+.pill-btn,
+.home-btn {
+  touch-action: none;
+  user-select: none;
+  -webkit-user-select: none;
+  -webkit-touch-callout: none;
+}
+
+.beam-btn,
+.tel-btn {
+  touch-action: manipulation;
+  user-select: none;
+  -webkit-user-select: none;
 }
 
 .pad-surface.is-webrtc {
