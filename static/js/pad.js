@@ -76,10 +76,11 @@ function vibrateTap() {
 function syncInputState() {
   const next = (dpadMask | faceMask | discreteMask) & 0x3ff;
   if (next !== currentMask) {
-    if ((next & ~currentMask) !== 0) vibrateTap();
+    const newlyPressed = (next & ~currentMask) !== 0;
     currentMask = next;
     seqCounter = ((seqCounter + 1) % 65534) + 1; // 1..65535 non-zero monotonic
     net.sendInput(currentMask, seqCounter);
+    if (newlyPressed) setTimeout(vibrateTap, 0);
   }
 }
 

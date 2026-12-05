@@ -6,7 +6,7 @@
 
 import { GbaNetClient, renderQRToCanvas } from "/static/js/net.js";
 import { PS5SoundEngine } from "/static/js/ps5_audio.js";
-import { getGameCoverUrl } from "/static/js/artwork.js";
+import { getGameIconSvg } from "/static/js/artwork.js";
 import mGBA from "/static/core/mgba.js";
 
 export const GBA_KEY = {
@@ -205,6 +205,7 @@ class EmulatorAdapter {
     mod.toggleInput(false);
     mod.setCoreSettings({
       allowOpposingDirections: true,
+      audioBufferSize: 512,
       rewindEnable: true,
       rewindBufferCapacity: 600,
       rewindBufferInterval: 1,
@@ -218,7 +219,7 @@ class EmulatorAdapter {
       saveDataUpdatedCallback: () => {
         clearTimeout(this._syncTimer);
         this._syncTimer = setTimeout(() => {
-          this.mod?.FSSync().catch(() => {});
+          this.mod?.FSSync().catch(() => { });
         }, 400);
       },
     });
@@ -272,7 +273,7 @@ class EmulatorAdapter {
         await ac.resume();
       }
       this.mod.resumeAudio();
-    } catch {}
+    } catch { }
   }
 
   setKeys(nextMask) {
@@ -338,7 +339,7 @@ class EmulatorAdapter {
         const pngBytes = this.mod.FS.readFile(fullPath);
         return `data:image/png;base64,${uint8ToBase64(pngBytes)}`;
       }
-    } catch {}
+    } catch { }
     try {
       return this.canvas.toDataURL("image/png");
     } catch {
@@ -367,7 +368,7 @@ class EmulatorAdapter {
     this.mod.setFastForwardMultiplier(1);
     try {
       this.mod.quitGame();
-    } catch {}
+    } catch { }
     await this.mod.FSSync();
     this.activeRomPath = null;
   }
@@ -383,8 +384,6 @@ const sfx = new PS5SoundEngine();
 
 const el = {
   ambientBg: document.getElementById("ambient-bg"),
-  heroArtBackdrop: document.getElementById("hero-art-backdrop"),
-  heroArtImg: document.getElementById("hero-art-img"),
   particlesCanvas: document.getElementById("ps5-particles"),
   sysTabs: Array.from(document.querySelectorAll(".sys-tab")),
   sfxToggleBtn: document.getElementById("sfx-toggle-btn"),
@@ -473,10 +472,18 @@ const particles = Array.from({ length: 42 }, (_, i) => ({
   gold: i % 3 === 0,
 }));
 
+function resizeParticlesCanvas() {
+  if (!el.particlesCanvas) return;
+  el.particlesCanvas.width = window.innerWidth;
+  el.particlesCanvas.height = window.innerHeight;
+}
+resizeParticlesCanvas();
+window.addEventListener("resize", resizeParticlesCanvas);
+
 function renderParticles() {
   if (!pCtx || state.screen === "playing") return;
-  const w = (el.particlesCanvas.width = window.innerWidth);
-  const h = (el.particlesCanvas.height = window.innerHeight);
+  const w = el.particlesCanvas.width;
+  const h = el.particlesCanvas.height;
   pCtx.clearRect(0, 0, w, h);
 
   for (const p of particles) {
@@ -618,14 +625,11 @@ async function renderDashboard() {
     tile.style.setProperty("--tile-hue", String(item.hue ?? 210));
     const badgeClass = item.kind === "homebrew" ? "tile-badge tile-badge-free" : "tile-badge";
     const badgeText = item.kind === "add" ? "NEW" : item.kind === "homebrew" ? "FREE" : "ROM";
-    const coverUrl = getGameCoverUrl(item);
     tile.innerHTML = `
-      <img class="tile-art" alt="" />
-      <span class="tile-scrim" aria-hidden="true"></span>
       <span class="${badgeClass}">${badgeText}</span>
+      <span class="tile-icon-box">${getGameIconSvg(item)}</span>
       <span class="tile-name"></span>
     `;
-    tile.querySelector(".tile-art").src = coverUrl;
     tile.querySelector(".tile-name").textContent = item.name;
     tile.addEventListener("click", () => {
       wakeConsole(true);
@@ -653,9 +657,6 @@ async function renderDashboard() {
   const hueB = (hueA + 52) % 360;
   el.ambientBg.style.setProperty("--hue-a", String(hueA));
   el.ambientBg.style.setProperty("--hue-b", String(hueB));
-  if (el.heroArtImg) {
-    el.heroArtImg.src = getGameCoverUrl(active);
-  }
 
   if (active.kind === "add") {
     el.heroTag.textContent = "BRING YOUR OWN ROM";
@@ -1104,7 +1105,7 @@ net.addEventListener("room_created", async (ev) => {
       const data = await res.json();
       if (data?.join_url) joinUrl = data.join_url;
     }
-  } catch {}
+  } catch { }
 
   if (el.pairingUrl) el.pairingUrl.textContent = joinUrl;
   renderQRToCanvas(el.pairingQr, joinUrl, { pixelSize: 156, margin: 4 });
@@ -1134,7 +1135,9 @@ net.addEventListener("transport", (ev) => {
 });
 
 net.addEventListener("input", (ev) => {
-  state.phoneMask = ev.detail.keys & 0x3ff;
+  const nextMask = ev.detail.keys & 0x3ff;
+  if (nextMask === state.phoneMask) return;
+  state.phoneMask = nextMask;
   const merged = state.keyboardMask | state.phoneMask | state.gamepadMask;
   if (state.screen === "playing") {
     emu.setKeys(merged);

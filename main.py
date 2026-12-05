@@ -195,6 +195,24 @@ class RoomManager:
         outbound["from"] = role
         await self._safe_send(target, outbound)
 
+    async def relay_bytes(self, sender_ws: WebSocket, raw_bytes: bytes) -> None:
+        entry = self.ws_index.get(sender_ws)
+        if not entry:
+            return
+        code, role = entry
+        room = self.rooms.get(code)
+        if room is None:
+            self.ws_index.pop(sender_ws, None)
+            return
+        room.touch()
+        target = room.pad if role == "host" else room.host
+        if target is None:
+            return
+        try:
+            await target.send_bytes(raw_bytes)
+        except Exception:
+            pass
+
     async def disconnect(self, ws: WebSocket) -> None:
         entry = self.ws_index.pop(ws, None)
         if not entry:
@@ -340,7 +358,19 @@ async def websocket_endpoint(ws: WebSocket) -> None:
     await ws.accept()
     try:
         while True:
-            raw = await ws.receive_text()
+            event = await ws.receive()
+            if event.get("type") == "websocket.disconnect":
+                break
+
+            raw_bytes = event.get("bytes")
+            if raw_bytes is not None:
+                if len(raw_bytes) <= 64:
+                    await manager.relay_bytes(ws, raw_bytes)
+                continue
+
+            raw = event.get("text")
+            if raw is None:
+                continue
             if len(raw.encode("utf-8")) > MAX_WS_TEXT_BYTES:
                 await manager._safe_send(
                     ws,

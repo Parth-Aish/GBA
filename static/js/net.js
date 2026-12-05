@@ -458,6 +458,9 @@ export class GbaNetClient extends EventTarget {
     this._incomingRom = null;
     this._closed = false;
     this._lastInputSeq = -1;
+    this._echoTimer = null;
+    this._holdSyncTimer = null;
+    this._lastSentMask = 0;
   }
 
   _emit(name, detail = {}) {
@@ -476,6 +479,7 @@ export class GbaNetClient extends EventTarget {
     const proto = location.protocol === "https:" ? "wss:" : "ws:";
     const url = `${proto}//${location.host}/ws`;
     this.ws = new WebSocket(url);
+    this.ws.binaryType = "arraybuffer";
 
     this.ws.addEventListener("open", () => {
       this._setTransport("websocket");
@@ -487,6 +491,11 @@ export class GbaNetClient extends EventTarget {
     });
 
     this.ws.addEventListener("message", (ev) => {
+      if (ev.data instanceof ArrayBuffer && ev.data.byteLength >= 4) {
+        const view = new DataView(ev.data);
+        this._acceptInput(view.getUint16(0, true), view.getUint16(2, true), "websocket");
+        return;
+      }
       let msg;
       try {
         msg = JSON.parse(ev.data);
@@ -648,11 +657,13 @@ export class GbaNetClient extends EventTarget {
   }
 
   _acceptInput(keys, seq, via) {
-    if (this._lastInputSeq >= 0 && seq > 0) {
-      const delta = (seq - this._lastInputSeq) & 0xffff;
-      if (delta === 0 || delta >= 0x8000) return;
+    if (seq > 0) {
+      if (this._lastInputSeq >= 0) {
+        const delta = (seq - this._lastInputSeq) & 0xffff;
+        if (delta === 0 || delta >= 0x8000) return;
+      }
+      this._lastInputSeq = seq & 0xffff;
     }
-    this._lastInputSeq = seq & 0xffff;
     this._emit("input", { keys: keys & 0x3ff, seq: this._lastInputSeq, via });
   }
 
@@ -711,7 +722,7 @@ export class GbaNetClient extends EventTarget {
       const pc = this._createPeerConnection();
       if (!pc) return;
 
-      const inputCh = pc.createDataChannel("input", { ordered: true });
+      const inputCh = pc.createDataChannel("input", { ordered: false, maxRetransmits: 0 });
       this._wireInputChannel(inputCh);
 
       const bulkCh = pc.createDataChannel("bulk", { ordered: true });
@@ -781,6 +792,9 @@ export class GbaNetClient extends EventTarget {
 
   _teardownPeer() {
     clearTimeout(this._iceFallbackTimer);
+    clearTimeout(this._echoTimer);
+    clearInterval(this._holdSyncTimer);
+    this._holdSyncTimer = null;
     if (this.inputChannel) {
       try { this.inputChannel.close(); } catch {}
       this.inputChannel = null;
@@ -804,18 +818,51 @@ export class GbaNetClient extends EventTarget {
     return this.bulkChannel && this.bulkChannel.readyState === "open";
   }
 
-  // Fast 4-byte binary packet over WebRTC DataChannel, JSON fallback over WebSocket
-  sendInput(keysMask, seq = 0) {
+  _sendInputPacket(keysMask, seq) {
+    const buf = new ArrayBuffer(4);
+    const view = new DataView(buf);
+    view.setUint16(0, keysMask & 0xffff, true);
+    view.setUint16(2, seq & 0xffff, true);
     if (this._isInputChannelOpen()) {
-      const buf = new ArrayBuffer(4);
-      const view = new DataView(buf);
-      view.setUint16(0, keysMask & 0xffff, true);
-      view.setUint16(2, seq & 0xffff, true);
       this.inputChannel.send(buf);
       return "webrtc";
     }
-    this._sendWS({ type: "input", keys: keysMask >>> 0, seq });
-    return "websocket";
+    if (this.ws && this.ws.readyState === WebSocket.OPEN) {
+      this.ws.send(buf);
+      return "websocket";
+    }
+    return "disconnected";
+  }
+
+  // Ultra-low-latency 4-byte binary frame over WebRTC UDP DataChannel (or binary WS)
+  sendInput(keysMask, seq = 0) {
+    this._lastSentMask = keysMask & 0x3ff;
+    const via = this._sendInputPacket(this._lastSentMask, seq);
+
+    // 10 ms micro-echo guards against single dropped UDP WebRTC frames (deduped by seq)
+    clearTimeout(this._echoTimer);
+    if (via === "webrtc") {
+      this._echoTimer = setTimeout(() => {
+        this._sendInputPacket(this._lastSentMask, seq);
+      }, 10);
+    }
+
+    // Light 100 ms held-key state sync so held/released state never drifts
+    if (this._lastSentMask !== 0 && !this._holdSyncTimer) {
+      this._holdSyncTimer = setInterval(() => {
+        if (this._lastSentMask === 0) {
+          clearInterval(this._holdSyncTimer);
+          this._holdSyncTimer = null;
+          return;
+        }
+        this._sendInputPacket(this._lastSentMask, 0);
+      }, 100);
+    } else if (this._lastSentMask === 0 && this._holdSyncTimer) {
+      clearInterval(this._holdSyncTimer);
+      this._holdSyncTimer = null;
+    }
+
+    return via;
   }
 
   sendControl(action, payload = null) {
