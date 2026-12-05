@@ -408,6 +408,18 @@ const DEFAULT_ICE_SERVERS = [
   { urls: "stun:stun1.l.google.com:19302" },
 ];
 
+function getIceServers() {
+  const h = (location.hostname || "").toLowerCase();
+  const isLocal =
+    h === "localhost" ||
+    h === "127.0.0.1" ||
+    h.startsWith("192.168.") ||
+    h.startsWith("10.") ||
+    /^172\.(1[6-9]|2\d|3[01])\./.test(h);
+  // Skip external STUN lookups on local Wi-Fi for instant LAN ICE gathering
+  return isLocal ? [] : DEFAULT_ICE_SERVERS;
+}
+
 const ROM_CHUNK_SIZE = 16 * 1024; // 16 KB chunks fit comfortably in WebRTC & WS frames
 
 function arrayBufferToBase64(buf) {
@@ -445,6 +457,7 @@ export class GbaNetClient extends EventTarget {
     this._pendingIce = [];
     this._incomingRom = null;
     this._closed = false;
+    this._lastInputSeq = -1;
   }
 
   _emit(name, detail = {}) {
@@ -548,6 +561,7 @@ export class GbaNetClient extends EventTarget {
         break;
       case "peer_joined":
         this.peerConnected = true;
+        this._lastInputSeq = -1;
         this._emit("peer_joined", { code: msg.code, role: msg.role });
         if (this.role === "host") {
           await this._initiateWebRTC();
@@ -555,6 +569,7 @@ export class GbaNetClient extends EventTarget {
         break;
       case "peer_left":
         this.peerConnected = false;
+        this._lastInputSeq = -1;
         this._teardownPeer();
         this._setTransport(this.ws && this.ws.readyState === WebSocket.OPEN ? "websocket" : "disconnected");
         this._emit("peer_left", { role: msg.role });
@@ -563,7 +578,7 @@ export class GbaNetClient extends EventTarget {
         await this._handleSignal(msg.data);
         break;
       case "input":
-        this._emit("input", { keys: msg.keys >>> 0, seq: msg.seq ?? 0, via: "websocket" });
+        this._acceptInput(msg.keys >>> 0, msg.seq ?? 0, "websocket");
         break;
       case "control":
         this._emit("control", { action: msg.action, payload: msg.payload, via: "websocket" });
@@ -586,7 +601,7 @@ export class GbaNetClient extends EventTarget {
     this._teardownPeer();
     let pc;
     try {
-      pc = new RTCPeerConnection({ iceServers: DEFAULT_ICE_SERVERS });
+      pc = new RTCPeerConnection({ iceServers: getIceServers() });
     } catch {
       if (this.ws && this.ws.readyState === WebSocket.OPEN) {
         this._setTransport("websocket");
@@ -632,6 +647,15 @@ export class GbaNetClient extends EventTarget {
     return pc;
   }
 
+  _acceptInput(keys, seq, via) {
+    if (this._lastInputSeq >= 0 && seq > 0) {
+      const delta = (seq - this._lastInputSeq) & 0xffff;
+      if (delta === 0 || delta >= 0x8000) return;
+    }
+    this._lastInputSeq = seq & 0xffff;
+    this._emit("input", { keys: keys & 0x3ff, seq: this._lastInputSeq, via });
+  }
+
   _wireInputChannel(ch) {
     this.inputChannel = ch;
     ch.binaryType = "arraybuffer";
@@ -648,11 +672,11 @@ export class GbaNetClient extends EventTarget {
         const view = new DataView(ev.data);
         const keys = view.getUint16(0, true);
         const seq = view.getUint16(2, true);
-        this._emit("input", { keys, seq, via: "webrtc" });
+        this._acceptInput(keys, seq, "webrtc");
       } else if (typeof ev.data === "string") {
         try {
           const parsed = JSON.parse(ev.data);
-          this._emit("input", { keys: parsed.keys >>> 0, seq: parsed.seq ?? 0, via: "webrtc" });
+          this._acceptInput(parsed.keys >>> 0, parsed.seq ?? 0, "webrtc");
         } catch {}
       }
     };
@@ -687,7 +711,7 @@ export class GbaNetClient extends EventTarget {
       const pc = this._createPeerConnection();
       if (!pc) return;
 
-      const inputCh = pc.createDataChannel("input", { ordered: false, maxRetransmits: 0 });
+      const inputCh = pc.createDataChannel("input", { ordered: true });
       this._wireInputChannel(inputCh);
 
       const bulkCh = pc.createDataChannel("bulk", { ordered: true });

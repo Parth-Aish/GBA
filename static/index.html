@@ -8,24 +8,13 @@
   <link rel="stylesheet" href="/static/css/console.css" />
 </head>
 <body>
-  <!-- Dynamic crossfading ambient background + PS5 drifting particles -->
+  <!-- Dynamic crossfading ambient background + hero game art + PS5 drifting particles -->
   <div id="ambient-bg" class="ambient-bg" aria-hidden="true"></div>
+  <div id="hero-art-backdrop" class="hero-art-backdrop" aria-hidden="true">
+    <img id="hero-art-img" alt="" />
+  </div>
   <canvas id="ps5-particles" class="ps5-particles" aria-hidden="true"></canvas>
   <div class="ambient-vignette" aria-hidden="true"></div>
-
-  <!-- PS5 Boot / Welcome Splash (unlocks Web Audio + plays PS5 startup chime) -->
-  <div id="boot-splash" class="boot-splash" role="dialog" aria-label="Press to Start">
-    <div class="boot-emblem">
-      <svg viewBox="0 0 64 64" width="64" height="64" fill="none" stroke="currentColor" stroke-width="2.5">
-        <rect x="6" y="16" width="52" height="32" rx="10" />
-        <path d="M21 26v12M15 32h12" stroke-linecap="round" />
-        <circle cx="43" cy="35" r="2.6" fill="currentColor" />
-        <circle cx="49" cy="29" r="2.6" fill="currentColor" />
-      </svg>
-    </div>
-    <div class="boot-title">GBA CONSOLE OS</div>
-    <div class="boot-prompt">Click anywhere, press any key, or tap <strong>A</strong> on your phone to wake console</div>
-  </div>
 
   <!-- Top System Bar -->
   <header class="sys-bar">
@@ -39,7 +28,7 @@
     </div>
 
     <div class="sys-status">
-      <button id="sfx-toggle-btn" class="pill pill-btn" type="button" title="Toggle PS5 UI Sounds">SFX: On</button>
+      <button id="sfx-toggle-btn" class="pill pill-btn" type="button" title="Toggle PS5 UI Sounds">PS5 Audio: Click to Enable</button>
       <span id="input-badge" class="pill">Keyboard</span>
       <span id="net-badge" class="pill pill-muted">Offline</span>
       <span id="sys-clock" class="clock">--:--</span>

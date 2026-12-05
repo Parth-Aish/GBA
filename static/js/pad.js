@@ -1,5 +1,7 @@
 /**
- * pad.js — DualSense Landscape Multi-Touch Phone Controller + Chunked ROM Beamer
+ * pad.js — Zero-Delay Multi-Pointer DualSense Phone Controller + Chunked ROM Beamer.
+ * Uses Pointer Events with pointer capture so rapid slides, diagonal D-pad sweeps,
+ * and simultaneous multi-finger combos (L + D-Pad + B + A) never drop or stick.
  */
 
 import { GbaNetClient } from "/static/js/net.js";
@@ -54,239 +56,203 @@ let seqCounter = 0;
 let wsReady = false;
 let pendingRoom = null;
 
-// Separate active masks per touch zone for seamless multi-touch combinations
+// Per-zone active pointer maps
+const dpadPointers = new Map(); // pointerId -> mask
+const facePointers = new Map(); // pointerId -> mask
+const discretePointers = new Map(); // pointerId -> { btn, keyBit }
+
 let dpadMask = 0;
 let faceMask = 0;
-let shoulderSelectMask = 0;
+let discreteMask = 0;
 
 function vibrateTap() {
   if (navigator.vibrate) {
     try {
-      navigator.vibrate(12);
+      navigator.vibrate(8);
     } catch {}
   }
 }
 
 function syncInputState() {
-  const next = (dpadMask | faceMask | shoulderSelectMask) & 0x3ff;
+  const next = (dpadMask | faceMask | discreteMask) & 0x3ff;
   if (next !== currentMask) {
-    // Haptic pulse only on newly pressed bits
     if ((next & ~currentMask) !== 0) vibrateTap();
     currentMask = next;
-    seqCounter = (seqCounter + 1) & 0xffff;
+    seqCounter = ((seqCounter + 1) % 65534) + 1; // 1..65535 non-zero monotonic
     net.sendInput(currentMask, seqCounter);
   }
 }
 
+function clearAllHeldInputs() {
+  dpadPointers.clear();
+  facePointers.clear();
+  discretePointers.clear();
+  dpadMask = 0;
+  faceMask = 0;
+  discreteMask = 0;
+  Object.values(el.dpadArms).forEach((arm) => arm.classList.remove("is-pressed"));
+  el.btnA.classList.remove("is-pressed");
+  el.btnB.classList.remove("is-pressed");
+  [el.btnL, el.btnR, ...el.touchKeys].forEach((b) => b.classList.remove("is-pressed"));
+  syncInputState();
+}
+
+window.addEventListener("blur", clearAllHeldInputs);
+document.addEventListener("visibilitychange", () => {
+  if (document.hidden) clearAllHeldInputs();
+});
+
 // ============================================================================
-// 1. CONTINUOUS MULTI-TOUCH D-PAD (SLIDE ACROSS WITHOUT LIFTING THUMB)
+// 1. ZERO-DELAY MULTI-POINTER D-PAD (SLIDE ACROSS + FORGIVING SECTORS)
 // ============================================================================
 
-let dpadTouchId = null;
-
-function computeDpadFromPoint(clientX, clientY) {
+function dpadDirectionFromPoint(clientX, clientY) {
   const rect = el.dpadZone.getBoundingClientRect();
   const cx = rect.left + rect.width / 2;
   const cy = rect.top + rect.height / 2;
   const dx = clientX - cx;
   const dy = clientY - cy;
   const dist = Math.hypot(dx, dy);
-  const deadzone = rect.width * 0.12;
+  const deadzone = rect.width * 0.08;
+
+  if (dist <= deadzone) return 0;
 
   let mask = 0;
-  if (dist > deadzone) {
-    const angle = Math.atan2(dy, dx); // -PI..PI, 0 = right, PI/2 = down
-    const deg = (angle * 180) / Math.PI;
-    if (deg >= -67.5 && deg <= 67.5) mask |= GBA_KEY.RIGHT;
-    if (deg >= 112.5 || deg <= -112.5) mask |= GBA_KEY.LEFT;
-    if (deg >= -157.5 && deg <= -22.5) mask |= GBA_KEY.UP;
-    if (deg >= 22.5 && deg <= 157.5) mask |= GBA_KEY.DOWN;
-  }
+  const deg = (Math.atan2(dy, dx) * 180) / Math.PI;
+  if (deg >= -67.5 && deg <= 67.5) mask |= GBA_KEY.RIGHT;
+  if (deg >= 112.5 || deg <= -112.5) mask |= GBA_KEY.LEFT;
+  if (deg >= -157.5 && deg <= -22.5) mask |= GBA_KEY.UP;
+  if (deg >= 22.5 && deg <= 157.5) mask |= GBA_KEY.DOWN;
+  return mask;
+}
 
-  dpadMask = mask;
-  el.dpadArms.up.classList.toggle("is-pressed", Boolean(mask & GBA_KEY.UP));
-  el.dpadArms.right.classList.toggle("is-pressed", Boolean(mask & GBA_KEY.RIGHT));
-  el.dpadArms.down.classList.toggle("is-pressed", Boolean(mask & GBA_KEY.DOWN));
-  el.dpadArms.left.classList.toggle("is-pressed", Boolean(mask & GBA_KEY.LEFT));
+function recomputeDpadMask() {
+  let m = 0;
+  for (const val of dpadPointers.values()) m |= val;
+  dpadMask = m;
+  el.dpadArms.up.classList.toggle("is-pressed", Boolean(m & GBA_KEY.UP));
+  el.dpadArms.right.classList.toggle("is-pressed", Boolean(m & GBA_KEY.RIGHT));
+  el.dpadArms.down.classList.toggle("is-pressed", Boolean(m & GBA_KEY.DOWN));
+  el.dpadArms.left.classList.toggle("is-pressed", Boolean(m & GBA_KEY.LEFT));
   syncInputState();
 }
 
-el.dpadZone.addEventListener(
-  "touchstart",
-  (ev) => {
-    ev.preventDefault();
-    if (dpadTouchId === null && ev.changedTouches.length > 0) {
-      const t = ev.changedTouches[0];
-      dpadTouchId = t.identifier;
-      computeDpadFromPoint(t.clientX, t.clientY);
-    }
-  },
-  { passive: false }
-);
-
-el.dpadZone.addEventListener(
-  "touchmove",
-  (ev) => {
-    ev.preventDefault();
-    for (const t of ev.changedTouches) {
-      if (t.identifier === dpadTouchId) {
-        computeDpadFromPoint(t.clientX, t.clientY);
-        break;
-      }
-    }
-  },
-  { passive: false }
-);
-
-function endDpadTouch(ev) {
+el.dpadZone.addEventListener("pointerdown", (ev) => {
   ev.preventDefault();
-  for (const t of ev.changedTouches) {
-    if (t.identifier === dpadTouchId) {
-      dpadTouchId = null;
-      dpadMask = 0;
-      Object.values(el.dpadArms).forEach((arm) => arm.classList.remove("is-pressed"));
-      syncInputState();
-      break;
-    }
-  }
-}
-
-el.dpadZone.addEventListener("touchend", endDpadTouch, { passive: false });
-el.dpadZone.addEventListener("touchcancel", endDpadTouch, { passive: false });
-
-// ============================================================================
-// 2. MULTI-TOUCH FACE BUTTONS (HOLD RUN + JUMP OR SLIDE ACROSS B & A)
-// ============================================================================
-
-function updateFaceButtonsFromTouches(touchList) {
-  const rectA = el.btnA.getBoundingClientRect();
-  const rectB = el.btnB.getBoundingClientRect();
-  const pad = 10;
-
-  let hitA = false;
-  let hitB = false;
-  for (const t of touchList) {
-    // Only check touches that started inside or near faceZone
-    const x = t.clientX;
-    const y = t.clientY;
-    if (x >= rectA.left - pad && x <= rectA.right + pad && y >= rectA.top - pad && y <= rectA.bottom + pad) {
-      hitA = true;
-    }
-    if (x >= rectB.left - pad && x <= rectB.right + pad && y >= rectB.top - pad && y <= rectB.bottom + pad) {
-      hitB = true;
-    }
-  }
-
-  faceMask = (hitA ? GBA_KEY.A : 0) | (hitB ? GBA_KEY.B : 0);
-  el.btnA.classList.toggle("is-pressed", hitA);
-  el.btnB.classList.toggle("is-pressed", hitB);
-  syncInputState();
-}
-
-const handleFaceTouch = (ev) => {
-  ev.preventDefault();
-  updateFaceButtonsFromTouches(ev.touches);
-};
-
-el.faceZone.addEventListener("touchstart", handleFaceTouch, { passive: false });
-el.faceZone.addEventListener("touchmove", handleFaceTouch, { passive: false });
-el.faceZone.addEventListener("touchend", handleFaceTouch, { passive: false });
-el.faceZone.addEventListener("touchcancel", handleFaceTouch, { passive: false });
-
-// ============================================================================
-// 3. SHOULDERS (L / R) + SELECT / START + HOME + MOUSE TESTING FALLBACK
-// ============================================================================
-
-const buttonTouchMap = new Map(); // buttonEl -> Set<touchId>
-
-function wireDiscreteButton(btn) {
-  const keyBit = Number(btn.dataset.key);
-  const activeIds = new Set();
-  buttonTouchMap.set(btn, activeIds);
-
-  const refreshDiscreteMask = () => {
-    let m = 0;
-    for (const [b, ids] of buttonTouchMap.entries()) {
-      const pressed = ids.size > 0;
-      b.classList.toggle("is-pressed", pressed);
-      if (pressed) m |= Number(b.dataset.key);
-    }
-    shoulderSelectMask = m;
-    syncInputState();
-  };
-
-  btn.addEventListener(
-    "touchstart",
-    (ev) => {
-      ev.preventDefault();
-      for (const t of ev.changedTouches) activeIds.add(t.identifier);
-      refreshDiscreteMask();
-    },
-    { passive: false }
-  );
-
-  const onEnd = (ev) => {
-    ev.preventDefault();
-    for (const t of ev.changedTouches) activeIds.delete(t.identifier);
-    refreshDiscreteMask();
-  };
-
-  btn.addEventListener("touchend", onEnd, { passive: false });
-  btn.addEventListener("touchcancel", onEnd, { passive: false });
-
-  // Pointer fallback for desktop browser testing
-  btn.addEventListener("mousedown", (ev) => {
-    ev.preventDefault();
-    btn.classList.add("is-pressed");
-    shoulderSelectMask |= keyBit;
-    syncInputState();
-  });
-  const onMouseUp = () => {
-    if (btn.classList.contains("is-pressed")) {
-      btn.classList.remove("is-pressed");
-      shoulderSelectMask &= ~keyBit;
-      syncInputState();
-    }
-  };
-  btn.addEventListener("mouseup", onMouseUp);
-  btn.addEventListener("mouseleave", onMouseUp);
-}
-
-wireDiscreteButton(el.btnL);
-wireDiscreteButton(el.btnR);
-el.touchKeys.forEach(wireDiscreteButton);
-
-// Mouse fallback for A/B buttons during desktop verification
-[el.btnA, el.btnB].forEach((btn) => {
-  const keyBit = Number(btn.dataset.key);
-  btn.addEventListener("mousedown", (ev) => {
-    ev.preventDefault();
-    btn.classList.add("is-pressed");
-    faceMask |= keyBit;
-    syncInputState();
-  });
-  const release = () => {
-    if (btn.classList.contains("is-pressed")) {
-      btn.classList.remove("is-pressed");
-      faceMask &= ~keyBit;
-      syncInputState();
-    }
-  };
-  btn.addEventListener("mouseup", release);
-  btn.addEventListener("mouseleave", release);
+  try { el.dpadZone.setPointerCapture(ev.pointerId); } catch {}
+  dpadPointers.set(ev.pointerId, dpadDirectionFromPoint(ev.clientX, ev.clientY));
+  recomputeDpadMask();
 });
 
-el.homeBtn.addEventListener(
-  "touchstart",
-  (ev) => {
-    ev.preventDefault();
-    vibrateTap();
-    net.sendControl("home");
-  },
-  { passive: false }
-);
+el.dpadZone.addEventListener("pointermove", (ev) => {
+  if (!dpadPointers.has(ev.pointerId)) return;
+  ev.preventDefault();
+  dpadPointers.set(ev.pointerId, dpadDirectionFromPoint(ev.clientX, ev.clientY));
+  recomputeDpadMask();
+});
 
-el.homeBtn.addEventListener("click", () => {
+function releaseDpadPointer(ev) {
+  if (!dpadPointers.has(ev.pointerId)) return;
+  dpadPointers.delete(ev.pointerId);
+  recomputeDpadMask();
+}
+
+el.dpadZone.addEventListener("pointerup", releaseDpadPointer);
+el.dpadZone.addEventListener("pointercancel", releaseDpadPointer);
+el.dpadZone.addEventListener("lostpointercapture", releaseDpadPointer);
+
+// ============================================================================
+// 2. MULTI-POINTER FACE BUTTONS (GENEROUS HIT CIRCLES + SEAMLESS B+A SLIDES)
+// ============================================================================
+
+function faceMaskFromPoint(clientX, clientY) {
+  const rA = el.btnA.getBoundingClientRect();
+  const rB = el.btnB.getBoundingClientRect();
+  const cxA = rA.left + rA.width / 2;
+  const cyA = rA.top + rA.height / 2;
+  const cxB = rB.left + rB.width / 2;
+  const cyB = rB.top + rB.height / 2;
+  const radA = (rA.width / 2) * 1.38;
+  const radB = (rB.width / 2) * 1.38;
+
+  let m = 0;
+  if (Math.hypot(clientX - cxA, clientY - cyA) <= radA) m |= GBA_KEY.A;
+  if (Math.hypot(clientX - cxB, clientY - cyB) <= radB) m |= GBA_KEY.B;
+  return m;
+}
+
+function recomputeFaceMask() {
+  let m = 0;
+  for (const val of facePointers.values()) m |= val;
+  faceMask = m;
+  el.btnA.classList.toggle("is-pressed", Boolean(m & GBA_KEY.A));
+  el.btnB.classList.toggle("is-pressed", Boolean(m & GBA_KEY.B));
+  syncInputState();
+}
+
+el.faceZone.addEventListener("pointerdown", (ev) => {
+  ev.preventDefault();
+  try { el.faceZone.setPointerCapture(ev.pointerId); } catch {}
+  facePointers.set(ev.pointerId, faceMaskFromPoint(ev.clientX, ev.clientY));
+  recomputeFaceMask();
+});
+
+el.faceZone.addEventListener("pointermove", (ev) => {
+  if (!facePointers.has(ev.pointerId)) return;
+  ev.preventDefault();
+  facePointers.set(ev.pointerId, faceMaskFromPoint(ev.clientX, ev.clientY));
+  recomputeFaceMask();
+});
+
+function releaseFacePointer(ev) {
+  if (!facePointers.has(ev.pointerId)) return;
+  facePointers.delete(ev.pointerId);
+  recomputeFaceMask();
+}
+
+el.faceZone.addEventListener("pointerup", releaseFacePointer);
+el.faceZone.addEventListener("pointercancel", releaseFacePointer);
+el.faceZone.addEventListener("lostpointercapture", releaseFacePointer);
+
+// ============================================================================
+// 3. SHOULDERS (L / R) + SELECT / START + PS HOME
+// ============================================================================
+
+const discreteButtons = [el.btnL, el.btnR, ...el.touchKeys];
+
+function recomputeDiscreteMask() {
+  let m = 0;
+  const pressedBtns = new Set();
+  for (const entry of discretePointers.values()) {
+    m |= entry.keyBit;
+    pressedBtns.add(entry.btn);
+  }
+  discreteMask = m;
+  discreteButtons.forEach((b) => b.classList.toggle("is-pressed", pressedBtns.has(b)));
+  syncInputState();
+}
+
+discreteButtons.forEach((btn) => {
+  const keyBit = Number(btn.dataset.key);
+  btn.addEventListener("pointerdown", (ev) => {
+    ev.preventDefault();
+    try { btn.setPointerCapture(ev.pointerId); } catch {}
+    discretePointers.set(ev.pointerId, { btn, keyBit });
+    recomputeDiscreteMask();
+  });
+
+  const onUp = (ev) => {
+    if (!discretePointers.has(ev.pointerId)) return;
+    discretePointers.delete(ev.pointerId);
+    recomputeDiscreteMask();
+  };
+  btn.addEventListener("pointerup", onUp);
+  btn.addEventListener("pointercancel", onUp);
+  btn.addEventListener("lostpointercapture", onUp);
+});
+
+el.homeBtn.addEventListener("pointerdown", (ev) => {
+  ev.preventDefault();
   vibrateTap();
   net.sendControl("home");
 });
@@ -370,6 +336,7 @@ net.addEventListener("room_joined", (ev) => {
 });
 
 net.addEventListener("peer_left", () => {
+  clearAllHeldInputs();
   el.pairError.textContent = "Console host disconnected.";
   el.padSurface.classList.add("hidden");
   el.pairScreen.classList.remove("hidden");
@@ -380,11 +347,11 @@ net.addEventListener("transport", (ev) => {
   el.transportBadge.classList.remove("tel-webrtc", "tel-ws");
   el.padSurface.classList.remove("is-webrtc", "is-ws");
   if (t === "webrtc") {
-    el.transportBadge.textContent = "WebRTC <10ms";
+    el.transportBadge.textContent = "WebRTC <5ms";
     el.transportBadge.classList.add("tel-webrtc");
     el.padSurface.classList.add("is-webrtc");
   } else if (t === "websocket") {
-    el.transportBadge.textContent = "WS Fallback";
+    el.transportBadge.textContent = "WS Live";
     el.transportBadge.classList.add("tel-ws");
     el.padSurface.classList.add("is-ws");
   } else {
@@ -396,7 +363,6 @@ net.addEventListener("error", (ev) => {
   el.pairError.textContent = ev.detail.message || "Connection error.";
 });
 
-// Auto-join if opened via QR code (/pad?room=1234)
 const urlParams = new URLSearchParams(location.search);
 const roomParam = urlParams.get("room");
 if (roomParam && /^\d{4}$/.test(roomParam)) {
