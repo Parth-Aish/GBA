@@ -26,7 +26,8 @@
 
     <div class="sys-status">
       <button id="vault-btn" class="pill pill-btn" type="button" title="Personal Firebase Vault">🔒 Vault</button>
-      <button id="sfx-toggle-btn" class="pill pill-btn" type="button" title="Toggle PS5 UI Sounds">PS5 Audio: Click to Enable</button>
+      <button id="sfx-btn" class="pill pill-btn" type="button" title="Toggle PS5 UI Sounds">SFX: ON</button>
+      <button id="fullscreen-btn" class="pill pill-btn" type="button" title="Toggle Fullscreen (F)">⛶ Fullscreen</button>
       <span id="input-badge" class="pill">Keyboard</span>
       <span id="net-badge" class="pill pill-muted">Offline</span>
       <span id="sys-clock" class="clock">--:--</span>
@@ -86,6 +87,7 @@
         <span><kbd>↑</kbd><kbd>↓</kbd><kbd>←</kbd><kbd>→</kbd> Navigate All UI</span>
         <span><kbd>Q</kbd><kbd>E</kbd> / <kbd>L</kbd><kbd>R</kbd> Switch Tab</span>
         <span><kbd>Enter</kbd> / <kbd>A</kbd> Select</span>
+        <span><kbd>F</kbd> Fullscreen</span>
         <span><kbd>Esc</kbd> / <kbd>Home</kbd> Control Center</span>
       </div>
     </section>
@@ -163,6 +165,16 @@
           <span class="cc-icon">🔊</span>
           <span class="cc-label">Audio</span>
           <span class="cc-sub" id="cc-sub-mute">Unmuted</span>
+        </button>
+        <button class="cc-card" data-action="sfx" type="button">
+          <span class="cc-icon" id="cc-icon-sfx">🎵</span>
+          <span class="cc-label">UI SFX</span>
+          <span class="cc-sub" id="cc-sub-sfx">SFX: ON</span>
+        </button>
+        <button class="cc-card" data-action="fullscreen" type="button">
+          <span class="cc-icon" id="cc-icon-fullscreen">⛶</span>
+          <span class="cc-label">Fullscreen</span>
+          <span class="cc-sub" id="cc-sub-fullscreen">Enter Fullscreen</span>
         </button>
         <button class="cc-card" data-action="vault" type="button">
           <span class="cc-icon" id="cc-icon-vault">🔒</span>

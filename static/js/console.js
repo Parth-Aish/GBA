@@ -436,7 +436,8 @@ const el = {
   particlesCanvas: document.getElementById("ps5-particles"),
   sysTabs: Array.from(document.querySelectorAll(".sys-tab")),
   vaultBtn: document.getElementById("vault-btn"),
-  sfxToggleBtn: document.getElementById("sfx-toggle-btn"),
+  sfxBtn: document.getElementById("sfx-btn"),
+  fullscreenBtn: document.getElementById("fullscreen-btn"),
   coreBadge: document.getElementById("core-badge"),
   inputBadge: document.getElementById("input-badge"),
   netBadge: document.getElementById("net-badge"),
@@ -475,6 +476,10 @@ const el = {
   ccSubFilter: document.getElementById("cc-sub-filter"),
   ccSubFps: document.getElementById("cc-sub-fps"),
   ccSubMute: document.getElementById("cc-sub-mute"),
+  ccIconSfx: document.getElementById("cc-icon-sfx"),
+  ccSubSfx: document.getElementById("cc-sub-sfx"),
+  ccIconFullscreen: document.getElementById("cc-icon-fullscreen"),
+  ccSubFullscreen: document.getElementById("cc-sub-fullscreen"),
   ccIconVault: document.getElementById("cc-icon-vault"),
   ccSubVault: document.getElementById("cc-sub-vault"),
   ccCards: Array.from(document.querySelectorAll("#cc-actions .cc-card")),
@@ -501,6 +506,16 @@ const el = {
   toastStack: document.getElementById("toast-stack"),
 };
 
+const SFX_STORAGE_KEY = "gba_console_sfx";
+
+function readStoredSfxEnabled() {
+  try {
+    return localStorage.getItem(SFX_STORAGE_KEY) !== "0";
+  } catch {
+    return true;
+  }
+}
+
 const FILTER_MODES = ["Pixel Crisp", "Subtle LCD Grid", "CRT Scanlines"];
 const FPS_MODES = ["Detailed", "Compact", "Hidden"];
 
@@ -524,7 +539,7 @@ const state = {
   filterIdx: 0,
   fpsModeIdx: 0, // 0: Detailed (FPS + ms + GPU), 1: Compact (FPS), 2: Hidden
   muted: false,
-  sfxOn: true,
+  sfxOn: readStoredSfxEnabled(),
   keyboardMask: 0,
   phoneMask: 0,
   gamepadMask: 0,
@@ -591,36 +606,98 @@ function renderParticles() {
   }
 }
 
+function updateSfxUI() {
+  const label = state.sfxOn ? "SFX: ON" : "SFX: OFF";
+  if (el.sfxBtn) {
+    el.sfxBtn.textContent = label;
+    el.sfxBtn.classList.toggle("is-active-pill", state.sfxOn);
+    el.sfxBtn.setAttribute("aria-pressed", String(state.sfxOn));
+  }
+  if (el.ccIconSfx) el.ccIconSfx.textContent = state.sfxOn ? "🎵" : "🔇";
+  if (el.ccSubSfx) el.ccSubSfx.textContent = label;
+}
+
+function isConsoleFullscreen() {
+  return Boolean(document.fullscreenElement || document.webkitFullscreenElement);
+}
+
+function updateFullscreenUI() {
+  const active = isConsoleFullscreen();
+  if (el.fullscreenBtn) {
+    el.fullscreenBtn.textContent = active ? "⛶ Exit Fullscreen" : "⛶ Fullscreen";
+    el.fullscreenBtn.title = active ? "Exit Fullscreen (F)" : "Enter Fullscreen (F)";
+    el.fullscreenBtn.classList.toggle("is-active-pill", active);
+    el.fullscreenBtn.setAttribute("aria-pressed", String(active));
+  }
+  if (el.ccIconFullscreen) el.ccIconFullscreen.textContent = active ? "🗗" : "⛶";
+  if (el.ccSubFullscreen) {
+    el.ccSubFullscreen.textContent = active ? "Exit Fullscreen" : "Enter Fullscreen";
+  }
+}
+
+async function toggleConsoleFullscreen(fromRemote = false) {
+  try {
+    if (!isConsoleFullscreen()) {
+      const root = document.documentElement;
+      const req = root.requestFullscreen?.bind(root) || root.webkitRequestFullscreen?.bind(root);
+      if (!req) {
+        showToast("Fullscreen API not supported in this browser", false);
+        return false;
+      }
+      await req();
+      sfx.playSelect();
+    } else {
+      const exit = document.exitFullscreen?.bind(document) || document.webkitExitFullscreen?.bind(document);
+      if (exit) await exit();
+      sfx.playBack();
+    }
+    updateFullscreenUI();
+    return true;
+  } catch {
+    if (fromRemote) {
+      showToast("Tap console screen once to allow fullscreen", false);
+    } else {
+      showToast("Unable to toggle fullscreen right now", false);
+    }
+    return false;
+  }
+}
+
+document.addEventListener("fullscreenchange", updateFullscreenUI);
+document.addEventListener("webkitfullscreenchange", updateFullscreenUI);
+
 async function wakeConsole(playStartupChime = true) {
   if (state.booted) return;
+  sfx.setSfxEnabled(state.sfxOn);
   const ok = await sfx.unlock();
   await emu.unlockAudio();
   if (!ok) return;
   state.booted = true;
-  if (el.sfxToggleBtn) {
-    el.sfxToggleBtn.textContent = state.sfxOn ? "SFX: On" : "SFX: Off";
-  }
+  updateSfxUI();
   if (playStartupChime && state.sfxOn) {
     sfx.playStartup();
     if (state.screen === "home") sfx.startAmbience();
   }
 }
 
-el.sfxToggleBtn?.addEventListener("click", async () => {
-  if (!state.booted) {
-    await wakeConsole(true);
-    return;
-  }
+async function toggleSfx() {
   state.sfxOn = !state.sfxOn;
+  try {
+    localStorage.setItem(SFX_STORAGE_KEY, state.sfxOn ? "1" : "0");
+  } catch { }
   sfx.setSfxEnabled(state.sfxOn);
-  el.sfxToggleBtn.textContent = state.sfxOn ? "SFX: On" : "SFX: Off";
+  await wakeConsole(false);
+  updateSfxUI();
   if (state.sfxOn) {
     sfx.playSelect();
     if (state.screen === "home") sfx.startAmbience();
   } else {
     sfx.stopAmbience();
   }
-});
+}
+
+el.sfxBtn?.addEventListener("click", toggleSfx);
+el.fullscreenBtn?.addEventListener("click", () => toggleConsoleFullscreen(false));
 
 function showToast(message, playSound = true) {
   const node = document.createElement("div");
@@ -985,6 +1062,8 @@ function updateControlCenterUI() {
   }
 
   el.ccSubMute.textContent = state.muted ? "Muted" : "Unmuted";
+  updateSfxUI();
+  updateFullscreenUI();
   const unlocked = vault.isUnlocked();
   if (el.ccIconVault) el.ccIconVault.textContent = unlocked ? "🔓" : "🔒";
   if (el.ccSubVault) el.ccSubVault.textContent = unlocked ? "Open Vault" : "Locked";
@@ -1054,6 +1133,14 @@ async function executeControlAction(action) {
       state.muted = !state.muted;
       emu.setMuted(state.muted);
       sfx.setMuted(state.muted);
+      updateControlCenterUI();
+      break;
+    case "sfx":
+      await toggleSfx();
+      updateControlCenterUI();
+      break;
+    case "fullscreen":
+      await toggleConsoleFullscreen(false);
       updateControlCenterUI();
       break;
     case "vault":
@@ -1136,6 +1223,12 @@ window.addEventListener("keydown", (ev) => {
     return;
   }
 
+  if (ev.code === "KeyF" && !ev.ctrlKey && !ev.metaKey && !ev.altKey) {
+    ev.preventDefault();
+    toggleConsoleFullscreen(false);
+    return;
+  }
+
   if (state.screen !== "playing" && (ev.code === "Enter" || ev.code === "Space")) {
     ev.preventDefault();
     if (state.screen === "home") activateSelectedTile();
@@ -1176,6 +1269,14 @@ window.addEventListener("pointerdown", () => {
   wakeConsole();
 });
 
+window.addEventListener("touchstart", () => {
+  wakeConsole();
+}, { passive: true });
+
+window.addEventListener("click", () => {
+  wakeConsole();
+});
+
 function pollGamepad() {
   if (!navigator.getGamepads) return { mask: 0, home: false };
   const pads = navigator.getGamepads();
@@ -1204,7 +1305,7 @@ function pollGamepad() {
 const TAB_ORDER = ["all", "homebrew", "user"];
 
 function getTopbarButtons() {
-  return [...el.sysTabs, el.vaultBtn, el.sfxToggleBtn].filter(Boolean);
+  return [...el.sysTabs, el.vaultBtn, el.sfxBtn, el.fullscreenBtn].filter(Boolean);
 }
 
 function getHeroButtons() {
@@ -1584,6 +1685,8 @@ net.addEventListener("control", (ev) => {
   if (ev.detail.action === "home") {
     if (state.screen === "playing") openControlCenter();
     else if (state.screen === "menu") resumeFromMenu();
+  } else if (ev.detail.action === "fullscreen") {
+    toggleConsoleFullscreen(true);
   }
 });
 
@@ -1698,7 +1801,10 @@ function openVaultUi() {
 async function syncVaultGames() {
   if (!vault.isUnlocked()) {
     state.vaultGames = [];
-    updateVaultBadge();
+    sfx.setSfxEnabled(state.sfxOn);
+  updateSfxUI();
+  updateFullscreenUI();
+  updateVaultBadge();
     await renderDashboard();
     return;
   }
@@ -1713,7 +1819,10 @@ async function syncVaultGames() {
         await db.putRom(existing);
       }
     }
-    updateVaultBadge();
+    sfx.setSfxEnabled(state.sfxOn);
+  updateSfxUI();
+  updateFullscreenUI();
+  updateVaultBadge();
     await renderDashboard();
   } catch (err) {
     console.warn("Vault sync warning:", err);
@@ -1746,7 +1855,10 @@ async function submitVaultPin() {
   try {
     await vault.unlockWithPin(pin);
     closeVaultModals();
-    updateVaultBadge();
+    sfx.setSfxEnabled(state.sfxOn);
+  updateSfxUI();
+  updateFullscreenUI();
+  updateVaultBadge();
     await syncVaultGames();
     showToast("Personal Vault Unlocked");
     openVaultUi();
@@ -1791,6 +1903,9 @@ el.vaultLockBtn?.addEventListener("click", async () => {
   vault.lock();
   state.vaultGames = [];
   closeVaultModals();
+  sfx.setSfxEnabled(state.sfxOn);
+  updateSfxUI();
+  updateFullscreenUI();
   updateVaultBadge();
   await renderDashboard();
   showToast("Vault Locked", false);
@@ -1885,6 +2000,9 @@ el.vaultUploadBtn?.addEventListener("click", async () => {
     el.coreBadge.textContent = "mGBA Error";
     showToast(`Emulator init failed: ${err?.message || "Check console"}`, false);
   }
+  sfx.setSfxEnabled(state.sfxOn);
+  updateSfxUI();
+  updateFullscreenUI();
   updateVaultBadge();
   await refreshLibrary();
   if (vault.isUnlocked()) {

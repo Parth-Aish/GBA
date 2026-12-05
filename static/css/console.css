@@ -88,6 +88,11 @@ body {
   pointer-events: auto;
 }
 
+.sys-status {
+  flex-wrap: wrap;
+  justify-content: flex-end;
+}
+
 .sys-tabs {
   display: flex;
   align-items: center;
@@ -132,6 +137,22 @@ body {
 
 .pill-btn {
   cursor: pointer;
+  transition: background 150ms ease, border-color 150ms ease, transform 120ms ease;
+}
+
+.pill-btn:hover {
+  background: rgba(255, 255, 255, 0.14);
+  border-color: rgba(255, 255, 255, 0.28);
+}
+
+.pill-btn:active {
+  transform: scale(0.97);
+}
+
+.pill-btn.is-active-pill {
+  color: #e0f2fe;
+  border-color: rgba(56, 189, 248, 0.55);
+  background: rgba(56, 189, 248, 0.18);
 }
 
 .pill-muted {

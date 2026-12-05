@@ -30,6 +30,7 @@ const el = {
   roomBadge: document.getElementById("pad-room-badge"),
   transportBadge: document.getElementById("pad-transport-badge"),
   fullscreenBtn: document.getElementById("fullscreen-btn"),
+  consoleFullscreenBtn: document.getElementById("console-fullscreen-btn"),
   dpadZone: document.getElementById("dpad-zone"),
   dpadWing: document.querySelector(".pad-wing-left"),
   dpadArms: {
@@ -288,6 +289,13 @@ document.addEventListener(
 // 4. FULLSCREEN LANDSCAPE LOCK & CHUNKED ROM BEAMER
 // ============================================================================
 
+function updatePadFullscreenLabel() {
+  if (!el.fullscreenBtn) return;
+  el.fullscreenBtn.textContent = document.fullscreenElement ? "Exit Pad" : "Pad Full";
+}
+
+document.addEventListener("fullscreenchange", updatePadFullscreenLabel);
+
 el.fullscreenBtn.addEventListener("click", async () => {
   try {
     if (!document.fullscreenElement) {
@@ -295,12 +303,16 @@ el.fullscreenBtn.addEventListener("click", async () => {
       if (screen.orientation?.lock) {
         await screen.orientation.lock("landscape").catch(() => {});
       }
-      el.fullscreenBtn.textContent = "Exit Full";
     } else {
       await document.exitFullscreen();
-      el.fullscreenBtn.textContent = "Fullscreen";
     }
+    updatePadFullscreenLabel();
   } catch {}
+});
+
+el.consoleFullscreenBtn?.addEventListener("click", () => {
+  vibrateTap();
+  net.sendControl("fullscreen");
 });
 
 el.beamBtn.addEventListener("click", () => {
