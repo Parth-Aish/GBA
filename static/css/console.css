@@ -509,16 +509,6 @@ kbd {
   border: 1px solid rgba(255, 255, 255, 0.16);
 }
 
-.emu-source-canvas {
-  position: fixed;
-  left: -9999px;
-  top: -9999px;
-  width: 240px;
-  height: 160px;
-  pointer-events: none;
-  opacity: 0;
-}
-
 /* Fullscreen Game Viewport */
 .game-stage {
   position: fixed;
@@ -542,6 +532,7 @@ kbd {
   height: 100%;
   image-rendering: pixelated;
   image-rendering: crisp-edges;
+  transform: translateZ(0);
   background: #000000;
   box-shadow: 0 24px 80px rgba(0, 0, 0, 0.85);
 }
