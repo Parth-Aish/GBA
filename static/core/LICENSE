@@ -1,0 +1,10 @@
+@thenick775/mgba-wasm v2.6.0
+Copyright (c) Nicholas VanCise and mGBA contributors (Jeffrey Pfau et al.)
+Source: https://github.com/thenick775/mgba/tree/feature/wasm
+
+Licensed under the Mozilla Public License, Version 2.0 (MPL-2.0).
+You may obtain a copy of the License at: https://mozilla.org/MPL/2.0/
+
+Note: The published npm tarball for @thenick775/mgba-wasm@2.6.0 declared
+"license": "MPL-2.0" in package.json without an embedded LICENSE file; this notice
+is included in static/core/ for MPL-2.0 attribution compliance.

@@ -1,0 +1,94 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no, viewport-fit=cover" />
+  <meta name="theme-color" content="#070b14" />
+  <meta name="apple-mobile-web-app-capable" content="yes" />
+  <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent" />
+  <title>GBA DualSense Pad</title>
+  <link rel="manifest" href="/manifest.json" />
+  <link rel="icon" type="image/svg+xml" href="/static/icon.svg" />
+  <link rel="stylesheet" href="/static/css/pad.css" />
+</head>
+<body>
+  <!-- Pairing Screen -->
+  <main id="pair-screen" class="pair-screen">
+    <div class="pair-card">
+      <div class="pair-logo">DUALSENSE GBA</div>
+      <h1 class="pair-heading">Connect to Console</h1>
+      <p class="pair-desc">Enter the 4-digit room code displayed on your laptop screen.</p>
+
+      <div class="code-input-row">
+        <input id="room-code-input" type="tel" inputmode="numeric" maxlength="4" pattern="[0-9]*" placeholder="0000" autocomplete="off" />
+        <button id="connect-btn" class="pair-btn" type="button">Pair</button>
+      </div>
+      <div id="pair-error" class="pair-error" role="alert"></div>
+    </div>
+  </main>
+
+  <!-- Landscape Gamepad Surface -->
+  <main id="pad-surface" class="pad-surface hidden">
+    <!-- Top Shoulder Row -->
+    <div class="shoulder-row">
+      <button id="btn-l" class="shoulder-btn" data-key="512" type="button">L</button>
+      <div class="top-telemetry">
+        <span id="pad-room-badge" class="tel-pill">ROOM ----</span>
+        <span id="pad-transport-badge" class="tel-pill tel-ws">Connecting</span>
+        <button id="fullscreen-btn" class="tel-pill tel-btn" type="button">Fullscreen</button>
+      </div>
+      <button id="btn-r" class="shoulder-btn" data-key="256" type="button">R</button>
+    </div>
+
+    <!-- Main Ergonomic Grips + Controls -->
+    <div class="pad-main">
+      <!-- Left: Continuous Multi-Touch D-Pad -->
+      <div class="pad-wing pad-wing-left">
+        <div id="dpad-zone" class="dpad-zone" aria-label="Directional Pad">
+          <div class="dpad-cross">
+            <div class="dpad-arm dpad-up" data-dir="up">▲</div>
+            <div class="dpad-arm dpad-right" data-dir="right">▶</div>
+            <div class="dpad-arm dpad-down" data-dir="down">▼</div>
+            <div class="dpad-arm dpad-left" data-dir="left">◀</div>
+            <div class="dpad-core"></div>
+          </div>
+        </div>
+      </div>
+
+      <!-- Center: Select, PS Home, Start & Beam ROM -->
+      <div class="pad-center">
+        <div class="meta-buttons">
+          <button class="pill-btn touch-key" data-key="4" type="button">SELECT</button>
+          <button id="home-btn" class="home-btn" type="button" aria-label="PS Home Control Center">
+            <svg viewBox="0 0 24 24" width="22" height="22" fill="none" stroke="currentColor" stroke-width="2">
+              <path d="M4 10.5L12 4l8 6.5V20a1 1 0 0 1-1 1h-5v-6h-4v6H5a1 1 0 0 1-1-1v-9.5z"/>
+            </svg>
+          </button>
+          <button class="pill-btn touch-key" data-key="8" type="button">START</button>
+        </div>
+
+        <div class="beam-box">
+          <button id="beam-rom-btn" class="beam-btn" type="button">
+            <span>Beam ROM to Console</span>
+          </button>
+          <div id="beam-progress-wrap" class="beam-progress-wrap hidden">
+            <div id="beam-progress-bar" class="beam-progress-bar"></div>
+          </div>
+          <div id="beam-status" class="beam-status">Ready (.gba)</div>
+          <input id="pad-rom-input" type="file" accept=".gba,.bin" hidden />
+        </div>
+      </div>
+
+      <!-- Right: Multi-Touch Face Buttons (B / A) -->
+      <div class="pad-wing pad-wing-right">
+        <div id="face-zone" class="face-zone" aria-label="Action Buttons">
+          <button id="btn-b" class="face-btn face-b" data-key="2" type="button">B</button>
+          <button id="btn-a" class="face-btn face-a" data-key="1" type="button">A</button>
+        </div>
+      </div>
+    </div>
+  </main>
+
+  <script type="module" src="/static/js/pad.js"></script>
+</body>
+</html>

@@ -1,0 +1,166 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>GBA Console OS</title>
+  <link rel="icon" type="image/svg+xml" href="/static/icon.svg" />
+  <link rel="stylesheet" href="/static/css/console.css" />
+</head>
+<body>
+  <!-- Dynamic crossfading ambient background -->
+  <div id="ambient-bg" class="ambient-bg" aria-hidden="true"></div>
+  <div class="ambient-vignette" aria-hidden="true"></div>
+
+  <!-- Top System Bar -->
+  <header class="sys-bar">
+    <div class="sys-brand">
+      <span class="brand-mark" aria-hidden="true">
+        <svg viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="2">
+          <rect x="2" y="6" width="20" height="12" rx="4"/>
+          <path d="M8 10v4M6 12h4" stroke-linecap="round"/>
+          <circle cx="15.5" cy="13" r="1" fill="currentColor"/>
+          <circle cx="17.8" cy="11" r="1" fill="currentColor"/>
+        </svg>
+      </span>
+      <span class="brand-title">GBA CONSOLE</span>
+      <span id="core-badge" class="pill pill-muted">Core: Initializing</span>
+    </div>
+
+    <div class="sys-status">
+      <span id="input-badge" class="pill">Keyboard</span>
+      <span id="net-badge" class="pill pill-muted">Offline</span>
+      <span id="sys-clock" class="clock">--:--</span>
+    </div>
+  </header>
+
+  <!-- Corner Pairing Badge (auto-hides once phone connects) -->
+  <aside id="pairing-badge" class="pairing-badge" aria-label="Phone Controller Pairing">
+    <div class="pairing-main">
+      <div class="pairing-qr-wrap">
+        <canvas id="pairing-qr" width="148" height="148"></canvas>
+      </div>
+      <div class="pairing-info">
+        <div class="pairing-label">PAIR PHONE CONTROLLER</div>
+        <div id="pairing-code" class="pairing-code">----</div>
+        <div class="pairing-hint">Scan QR or open <code>/pad</code></div>
+      </div>
+    </div>
+    <div id="pairing-url" class="pairing-url">Detecting LAN URL...</div>
+  </aside>
+
+  <!-- PS5-Style Home Dashboard -->
+  <main id="dashboard" class="dashboard">
+    <section class="carousel-section" aria-label="Game Library">
+      <div id="game-carousel" class="game-carousel" role="listbox" aria-label="Games"></div>
+    </section>
+
+    <section class="hero-section">
+      <div class="hero-meta">
+        <div id="hero-tag" class="hero-tag">BRING YOUR OWN ROM</div>
+        <h1 id="hero-title" class="hero-title">Add a GBA ROM</h1>
+        <p id="hero-subtitle" class="hero-subtitle">
+          Select a .gba file from your computer, drag &amp; drop onto this window, or beam one directly from your phone.
+        </p>
+        <div class="hero-actions">
+          <button id="hero-primary-btn" class="btn btn-primary" type="button">
+            <span>Select .gba File</span>
+          </button>
+          <button id="hero-secondary-btn" class="btn btn-ghost hidden" type="button">
+            <span>Remove ROM</span>
+          </button>
+        </div>
+      </div>
+
+      <div class="hero-hints">
+        <span><kbd>←</kbd><kbd>→</kbd> Browse</span>
+        <span><kbd>Enter</kbd> / <kbd>Z</kbd> Launch</span>
+        <span><kbd>Esc</kbd> Control Center</span>
+        <span><kbd>D-Pad</kbd> + <kbd>A</kbd> Phone</span>
+      </div>
+    </section>
+
+    <input id="rom-file-input" type="file" accept=".gba,.bin" hidden />
+  </main>
+
+  <!-- Fullscreen Emulation Stage -->
+  <section id="game-stage" class="game-stage hidden" aria-label="Game Screen">
+    <div id="screen-frame" class="screen-frame">
+      <canvas id="gba-canvas" width="240" height="160"></canvas>
+      <div id="lcd-overlay" class="lcd-overlay hidden" aria-hidden="true"></div>
+    </div>
+
+    <div class="stage-hud">
+      <span id="hud-fps" class="hud-chip">60 FPS</span>
+      <span id="hud-speed" class="hud-chip">1x</span>
+      <span id="hud-transport" class="hud-chip">Local</span>
+      <button id="hud-menu-btn" class="hud-chip hud-btn" type="button">Esc · Menu</button>
+    </div>
+  </section>
+
+  <!-- PS Control Center Overlay -->
+  <div id="control-center" class="control-center hidden" role="dialog" aria-modal="true" aria-label="Control Center">
+    <div class="cc-backdrop"></div>
+    <div class="cc-dock">
+      <div class="cc-header">
+        <div>
+          <div class="cc-eyebrow">CONTROL CENTER</div>
+          <div id="cc-game-name" class="cc-title">Paused</div>
+        </div>
+        <div id="cc-save-preview" class="cc-save-preview hidden">
+          <img id="cc-save-thumb" alt="Quick Save Thumbnail" />
+          <span id="cc-save-time">Saved</span>
+        </div>
+      </div>
+
+      <div id="cc-actions" class="cc-actions">
+        <button class="cc-card" data-action="resume" type="button">
+          <span class="cc-icon">▶</span>
+          <span class="cc-label">Resume</span>
+          <span class="cc-sub">Back to game</span>
+        </button>
+        <button class="cc-card" data-action="quicksave" type="button">
+          <span class="cc-icon">⬇</span>
+          <span class="cc-label">Quick Save</span>
+          <span class="cc-sub">State + Thumbnail</span>
+        </button>
+        <button class="cc-card" data-action="quickload" type="button">
+          <span class="cc-icon">↺</span>
+          <span class="cc-label">Quick Load</span>
+          <span class="cc-sub" id="cc-sub-load">No state</span>
+        </button>
+        <button class="cc-card" data-action="rewind" type="button">
+          <span class="cc-icon">⏪</span>
+          <span class="cc-label">Rewind</span>
+          <span class="cc-sub" id="cc-sub-rewind">Off</span>
+        </button>
+        <button class="cc-card" data-action="speed" type="button">
+          <span class="cc-icon">⚡</span>
+          <span class="cc-label">Speed</span>
+          <span class="cc-sub" id="cc-sub-speed">1x</span>
+        </button>
+        <button class="cc-card" data-action="filter" type="button">
+          <span class="cc-icon">▦</span>
+          <span class="cc-label">Display</span>
+          <span class="cc-sub" id="cc-sub-filter">Pixel Crisp</span>
+        </button>
+        <button class="cc-card" data-action="mute" type="button">
+          <span class="cc-icon">🔊</span>
+          <span class="cc-label">Audio</span>
+          <span class="cc-sub" id="cc-sub-mute">Unmuted</span>
+        </button>
+        <button class="cc-card cc-card-danger" data-action="home" type="button">
+          <span class="cc-icon">⌂</span>
+          <span class="cc-label">Return Home</span>
+          <span class="cc-sub">Save SRAM &amp; Exit</span>
+        </button>
+      </div>
+    </div>
+  </div>
+
+  <!-- Toast Notifications -->
+  <div id="toast-stack" class="toast-stack" aria-live="polite"></div>
+
+  <script type="module" src="/static/js/console.js"></script>
+</body>
+</html>
