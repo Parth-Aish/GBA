@@ -712,6 +712,185 @@ kbd {
   color: var(--text-muted);
 }
 
+.tile-cover-img {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+  pointer-events: none;
+}
+
+.tile-cover-scrim {
+  position: absolute;
+  inset: 0;
+  background: linear-gradient(180deg, rgba(5, 8, 17, 0.25) 0%, rgba(5, 8, 17, 0.05) 45%, rgba(5, 8, 17, 0.82) 100%);
+  pointer-events: none;
+}
+
+.tile-badge-vault {
+  background: rgba(251, 191, 36, 0.22);
+  color: #fde68a;
+}
+
+.pill-danger {
+  color: #fda4af;
+  border-color: rgba(244, 63, 94, 0.45);
+  background: rgba(244, 63, 94, 0.14);
+}
+
+/* Vault PIN & Upload Modals */
+.modal-overlay {
+  position: fixed;
+  inset: 0;
+  z-index: 80;
+  display: grid;
+  place-items: center;
+  padding: 24px;
+  background: rgba(3, 6, 14, 0.72);
+  backdrop-filter: blur(18px);
+}
+
+.modal-card {
+  width: min(440px, 100%);
+  padding: 26px;
+  border-radius: 24px;
+  background: rgba(15, 23, 42, 0.92);
+  border: 1px solid rgba(255, 255, 255, 0.14);
+  box-shadow: 0 30px 90px rgba(0, 0, 0, 0.75);
+}
+
+.modal-card-wide {
+  width: min(560px, 100%);
+}
+
+.modal-title {
+  margin: 6px 0 8px;
+  font-size: 1.35rem;
+}
+
+.modal-desc {
+  margin: 0;
+  font-size: 0.84rem;
+  color: var(--text-muted);
+}
+
+.pin-row {
+  display: flex;
+  justify-content: center;
+  gap: 12px;
+  margin: 22px 0 12px;
+}
+
+.pin-digit {
+  width: 56px;
+  height: 66px;
+  border-radius: 14px;
+  border: 1px solid var(--glass-border);
+  background: rgba(6, 10, 20, 0.85);
+  color: var(--text-main);
+  font-size: 1.8rem;
+  font-weight: 800;
+  text-align: center;
+  outline: none;
+  user-select: text;
+}
+
+.pin-digit:focus {
+  border-color: var(--accent);
+  box-shadow: 0 0 0 2px rgba(56, 189, 248, 0.32);
+}
+
+.modal-error {
+  min-height: 20px;
+  font-size: 0.82rem;
+  color: #fb7185;
+  text-align: center;
+}
+
+.modal-actions {
+  display: flex;
+  justify-content: flex-end;
+  gap: 10px;
+  margin-top: 20px;
+}
+
+.vault-modal-head {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 12px;
+}
+
+.vault-head-btns {
+  display: flex;
+  gap: 8px;
+  flex-shrink: 0;
+}
+
+.vault-form {
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+  margin-top: 18px;
+}
+
+.vault-field {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  font-size: 0.8rem;
+  font-weight: 600;
+  color: var(--text-muted);
+}
+
+.vault-field input {
+  padding: 11px 14px;
+  border-radius: 12px;
+  border: 1px solid var(--glass-border);
+  background: rgba(6, 10, 20, 0.8);
+  color: var(--text-main);
+  font-family: inherit;
+  font-size: 0.94rem;
+  user-select: text;
+}
+
+.vault-pickers {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 10px;
+}
+
+.vault-picker-btn {
+  padding: 12px 14px;
+  border-radius: 12px;
+  border: 1px dashed rgba(56, 189, 248, 0.42);
+  background: rgba(56, 189, 248, 0.08);
+  color: var(--text-main);
+  font-size: 0.8rem;
+  font-weight: 600;
+  text-align: center;
+  cursor: pointer;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.vault-progress-wrap {
+  width: 100%;
+  height: 7px;
+  border-radius: 999px;
+  background: rgba(255, 255, 255, 0.1);
+  overflow: hidden;
+}
+
+.vault-progress-bar {
+  width: 0%;
+  height: 100%;
+  background: linear-gradient(90deg, var(--accent), var(--gold));
+  transition: width 120ms linear;
+}
+
 /* PS5 Trophy / System Toasts */
 .toast-stack {
   position: fixed;

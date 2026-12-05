@@ -7,6 +7,7 @@
 import { GbaNetClient, renderQRToCanvas } from "/static/js/net.js";
 import { PS5SoundEngine } from "/static/js/ps5_audio.js";
 import { getGameIconSvg } from "/static/js/artwork.js";
+import { FirebaseVaultClient, base64ToUint8, resizeCoverToWebP } from "/static/js/vault.js";
 import mGBA from "/static/core/mgba.js";
 
 export const GBA_KEY = {
@@ -132,7 +133,14 @@ class ConsoleDB {
   async listRoms() {
     await this.open();
     const all = await this._req(this._tx("roms").getAll());
-    return all.sort((a, b) => (b.lastPlayedAt || b.addedAt) - (a.lastPlayedAt || a.addedAt));
+    return all
+      .filter((r) => !String(r.id || "").startsWith("vault_cache__"))
+      .sort((a, b) => (b.lastPlayedAt || b.addedAt) - (a.lastPlayedAt || a.addedAt));
+  }
+
+  async getRom(id) {
+    await this.open();
+    return this._req(this._tx("roms").get(id));
   }
 
   async putRom(record) {
@@ -243,6 +251,22 @@ class EmulatorAdapter {
     let bytes;
     if (romRecord.bytes) {
       bytes = new Uint8Array(romRecord.bytes);
+    } else if (romRecord.kind === "vault") {
+      const cacheId = `vault_cache__${romRecord.gameId}`;
+      const cached = await db.getRom(cacheId);
+      if (cached?.bytes) {
+        bytes = new Uint8Array(cached.bytes);
+      } else {
+        showToast(`Downloading "${romRecord.name}" from Vault...`, false);
+        bytes = await vault.downloadGameRom(romRecord.gameId, romRecord.chunkCount, romRecord.sizeBytes);
+        await db.putRom({
+          id: cacheId,
+          name: romRecord.name,
+          coverDataUrl: romRecord.coverDataUrl || "",
+          bytes: bytes.buffer.slice(bytes.byteOffset, bytes.byteOffset + bytes.byteLength),
+          addedAt: Date.now(),
+        });
+      }
     } else if (romRecord.url) {
       const res = await fetch(romRecord.url);
       if (!res.ok) throw new Error(`Failed to fetch ${romRecord.url}`);
@@ -256,6 +280,10 @@ class EmulatorAdapter {
     const romPath = `${paths.gamePath}/${safeName}`;
 
     this.mod.FS.writeFile(romPath, bytes);
+    if (romRecord.kind === "vault" && romRecord.saveBase64) {
+      const savePath = `${paths.savePath}/${safeName.replace(/\.gba$/i, ".sav")}`;
+      this.mod.FS.writeFile(savePath, base64ToUint8(romRecord.saveBase64));
+    }
     const loaded = this.mod.loadGame(romPath);
     if (!loaded) {
       throw new Error("mGBA failed to load ROM.");
@@ -263,6 +291,15 @@ class EmulatorAdapter {
     this.activeRomPath = romPath;
     await this.unlockAudio();
     return loaded;
+  }
+
+  getSaveBytes() {
+    if (!this.mod) return null;
+    try {
+      return this.mod.getSave();
+    } catch {
+      return null;
+    }
   }
 
   async unlockAudio() {
@@ -381,11 +418,13 @@ class EmulatorAdapter {
 const db = new ConsoleDB();
 const net = new GbaNetClient("host");
 const sfx = new PS5SoundEngine();
+const vault = new FirebaseVaultClient();
 
 const el = {
   ambientBg: document.getElementById("ambient-bg"),
   particlesCanvas: document.getElementById("ps5-particles"),
   sysTabs: Array.from(document.querySelectorAll(".sys-tab")),
+  vaultBtn: document.getElementById("vault-btn"),
   sfxToggleBtn: document.getElementById("sfx-toggle-btn"),
   coreBadge: document.getElementById("core-badge"),
   inputBadge: document.getElementById("input-badge"),
@@ -424,7 +463,28 @@ const el = {
   ccSubSpeed: document.getElementById("cc-sub-speed"),
   ccSubFilter: document.getElementById("cc-sub-filter"),
   ccSubMute: document.getElementById("cc-sub-mute"),
+  ccIconVault: document.getElementById("cc-icon-vault"),
+  ccSubVault: document.getElementById("cc-sub-vault"),
   ccCards: Array.from(document.querySelectorAll("#cc-actions .cc-card")),
+  vaultPinModal: document.getElementById("vault-pin-modal"),
+  vaultPinDigits: Array.from(document.querySelectorAll("#vault-pin-row .pin-digit")),
+  vaultPinError: document.getElementById("vault-pin-error"),
+  vaultPinCancel: document.getElementById("vault-pin-cancel"),
+  vaultPinSubmit: document.getElementById("vault-pin-submit"),
+  vaultModal: document.getElementById("vault-modal"),
+  vaultUidLabel: document.getElementById("vault-uid-label"),
+  vaultSyncBtn: document.getElementById("vault-sync-btn"),
+  vaultLockBtn: document.getElementById("vault-lock-btn"),
+  vaultTitleInput: document.getElementById("vault-title-input"),
+  vaultRomLabel: document.getElementById("vault-rom-label"),
+  vaultRomInput: document.getElementById("vault-rom-input"),
+  vaultCoverLabel: document.getElementById("vault-cover-label"),
+  vaultCoverInput: document.getElementById("vault-cover-input"),
+  vaultProgressWrap: document.getElementById("vault-upload-progress-wrap"),
+  vaultProgressBar: document.getElementById("vault-upload-progress-bar"),
+  vaultUploadStatus: document.getElementById("vault-upload-status"),
+  vaultCloseBtn: document.getElementById("vault-close-btn"),
+  vaultUploadBtn: document.getElementById("vault-upload-btn"),
   toastStack: document.getElementById("toast-stack"),
 };
 
@@ -435,6 +495,7 @@ const state = {
   screen: "home", // "home" | "playing" | "menu"
   activeTab: "all", // "all" | "homebrew" | "user"
   roms: [],
+  vaultGames: [],
   selectedIndex: 0,
   ccIndex: 0,
   activeRom: null,
@@ -588,13 +649,27 @@ function formatPlaytime(ms) {
 function getCarouselItems() {
   const addTile = { kind: "add", id: "__add__", name: "Add ROM", headerTitle: "IMPORT", shortCode: "+", size: 0, hue: 202 };
   const userRoms = state.roms.map((r) => ({ kind: "rom", ...r }));
+  const vaultItems = state.vaultGames.map((g) => ({
+    kind: "vault",
+    id: `vault__${g.gameId}`,
+    gameId: g.gameId,
+    name: g.title,
+    filename: `${g.title}.gba`,
+    headerTitle: "FIREBASE VAULT",
+    coverDataUrl: g.coverDataUrl || "",
+    chunkCount: g.chunkCount,
+    sizeBytes: g.sizeBytes,
+    size: g.sizeBytes,
+    saveBase64: g.saveBase64 || "",
+    hue: hashHue(g.title),
+  }));
   if (state.activeTab === "homebrew") {
     return [...FREE_HOMEBREW_CATALOG];
   }
   if (state.activeTab === "user") {
-    return [addTile, ...userRoms];
+    return [addTile, ...vaultItems, ...userRoms];
   }
-  return [addTile, ...FREE_HOMEBREW_CATALOG, ...userRoms];
+  return [addTile, ...vaultItems, ...FREE_HOMEBREW_CATALOG, ...userRoms];
 }
 
 function switchTab(tabName) {
@@ -623,13 +698,30 @@ async function renderDashboard() {
     tile.type = "button";
     tile.className = "game-tile" + (idx === state.selectedIndex ? " is-active" : "");
     tile.style.setProperty("--tile-hue", String(item.hue ?? 210));
-    const badgeClass = item.kind === "homebrew" ? "tile-badge tile-badge-free" : "tile-badge";
-    const badgeText = item.kind === "add" ? "NEW" : item.kind === "homebrew" ? "FREE" : "ROM";
-    tile.innerHTML = `
-      <span class="${badgeClass}">${badgeText}</span>
-      <span class="tile-icon-box">${getGameIconSvg(item)}</span>
-      <span class="tile-name"></span>
-    `;
+    const badgeClass =
+      item.kind === "homebrew"
+        ? "tile-badge tile-badge-free"
+        : item.kind === "vault"
+          ? "tile-badge tile-badge-vault"
+          : "tile-badge";
+    const badgeText =
+      item.kind === "add" ? "NEW" : item.kind === "homebrew" ? "FREE" : item.kind === "vault" ? "VAULT" : "ROM";
+
+    if (item.coverDataUrl) {
+      tile.innerHTML = `
+        <img class="tile-cover-img" alt="" />
+        <span class="tile-cover-scrim" aria-hidden="true"></span>
+        <span class="${badgeClass}">${badgeText}</span>
+        <span class="tile-name"></span>
+      `;
+      tile.querySelector(".tile-cover-img").src = item.coverDataUrl;
+    } else {
+      tile.innerHTML = `
+        <span class="${badgeClass}">${badgeText}</span>
+        <span class="tile-icon-box">${getGameIconSvg(item)}</span>
+        <span class="tile-name"></span>
+      `;
+    }
     tile.querySelector(".tile-name").textContent = item.name;
     tile.addEventListener("click", () => {
       wakeConsole(true);
@@ -676,11 +768,19 @@ async function renderDashboard() {
     el.heroSubtitle.textContent = active.description;
     el.heroPrimaryBtn.querySelector("span").textContent = "Play Now";
     el.heroSecondaryBtn.classList.add("hidden");
+  } else if (active.kind === "vault") {
+    el.heroTag.textContent = `FIREBASE VAULT · ${formatBytes(active.size)} · ${active.saveBase64 ? "CLOUD .SAV READY" : "NEW SAVE"}`;
+    el.heroTitle.textContent = active.name;
+    el.heroSubtitle.textContent = "Encrypted behind your PIN & Anonymous Auth. Cached in IndexedDB with cloud .sav sync.";
+    el.heroPrimaryBtn.querySelector("span").textContent = "Play from Vault";
+    el.heroSecondaryBtn.querySelector("span").textContent = "Delete from Vault";
+    el.heroSecondaryBtn.classList.remove("hidden");
   } else {
     el.heroTag.textContent = `GBA CARTRIDGE · ${active.headerTitle} · ${formatBytes(active.size)}`;
     el.heroTitle.textContent = active.name;
     el.heroSubtitle.textContent = "Stored locally in browser IndexedDB. Press Enter, A, or click Play to boot.";
     el.heroPrimaryBtn.querySelector("span").textContent = "Play Game";
+    el.heroSecondaryBtn.querySelector("span").textContent = "Remove ROM";
     el.heroSecondaryBtn.classList.remove("hidden");
   }
 
@@ -807,6 +907,7 @@ async function openControlCenter() {
   state.ccIndex = 0;
   sfx.playMenuOpen();
   emu.pause();
+  syncActiveVaultSave();
   await refreshControlCenterSaveBadge();
   updateControlCenterUI();
   el.controlCenter.classList.remove("hidden");
@@ -832,6 +933,9 @@ function updateControlCenterUI() {
   el.lcdOverlay.classList.toggle("is-scanlines", state.filterIdx === 2);
 
   el.ccSubMute.textContent = state.muted ? "Muted" : "Unmuted";
+  const unlocked = vault.isUnlocked();
+  if (el.ccIconVault) el.ccIconVault.textContent = unlocked ? "🔓" : "🔒";
+  if (el.ccSubVault) el.ccSubVault.textContent = unlocked ? "Open Vault" : "Locked";
 }
 
 async function executeControlAction(action) {
@@ -894,10 +998,14 @@ async function executeControlAction(action) {
       sfx.setMuted(state.muted);
       updateControlCenterUI();
       break;
+    case "vault":
+      openVaultUi();
+      break;
     case "home":
       if (state.activeRom && state.sessionStartTs > 0) {
         await db.addPlaytimeMs(state.activeRom.id, performance.now() - state.sessionStartTs);
       }
+      await syncActiveVaultSave();
       await emu.quitToHome();
       sfx.playMenuClose();
       sfx.startAmbience();
@@ -949,10 +1057,22 @@ window.addEventListener("keydown", (ev) => {
   wakeConsole(false);
   emu.unlockAudio();
 
+  const modalOpen =
+    (el.vaultPinModal && !el.vaultPinModal.classList.contains("hidden")) ||
+    (el.vaultModal && !el.vaultModal.classList.contains("hidden"));
+
   if (ev.code === "Escape") {
     ev.preventDefault();
+    if (modalOpen) {
+      closeVaultModals();
+      return;
+    }
     if (state.screen === "playing") openControlCenter();
     else if (state.screen === "menu") resumeFromMenu();
+    return;
+  }
+
+  if (modalOpen || (ev.target && (ev.target.tagName === "INPUT" || ev.target.tagName === "TEXTAREA"))) {
     return;
   }
 
@@ -1166,11 +1286,22 @@ net.addEventListener("rom_received", async (ev) => {
 el.heroPrimaryBtn.addEventListener("click", activateSelectedTile);
 el.heroSecondaryBtn.addEventListener("click", async () => {
   const active = getCarouselItems()[state.selectedIndex];
-  if (active && active.kind === "rom") {
+  if (!active) return;
+  if (active.kind === "rom") {
     sfx.playBack();
     await db.deleteRom(active.id);
     await refreshLibrary();
     showToast(`Removed "${active.name}"`, false);
+  } else if (active.kind === "vault") {
+    sfx.playBack();
+    try {
+      await vault.deleteGame(active.gameId, active.chunkCount);
+      await db.deleteRom(`vault_cache__${active.gameId}`);
+      await syncVaultGames();
+      showToast(`Deleted "${active.name}" from Vault`, false);
+    } catch (err) {
+      showToast(err.message || "Vault delete failed", false);
+    }
   }
 });
 
@@ -1207,6 +1338,209 @@ function updateClock() {
 updateClock();
 setInterval(updateClock, 15000);
 
+// ============================================================================
+// 10. PERSONAL FIREBASE VAULT UI & CLOUD .SAV SYNC
+// ============================================================================
+
+let pendingVaultRomFile = null;
+let pendingVaultCoverDataUrl = "";
+
+function updateVaultBadge() {
+  const unlocked = vault.isUnlocked();
+  if (el.vaultBtn) {
+    el.vaultBtn.textContent = unlocked ? "🔓 Vault" : "🔒 Vault";
+    el.vaultBtn.classList.toggle("pill-live", unlocked);
+  }
+  if (el.ccIconVault) el.ccIconVault.textContent = unlocked ? "🔓" : "🔒";
+  if (el.ccSubVault) el.ccSubVault.textContent = unlocked ? "Open Vault" : "Locked";
+}
+
+function closeVaultModals() {
+  el.vaultPinModal?.classList.add("hidden");
+  el.vaultModal?.classList.add("hidden");
+}
+
+function openVaultUi() {
+  if (vault.isUnlocked()) {
+    el.vaultUidLabel.textContent = `Anonymous Auth · UID ${vault.getUid().slice(0, 10) || "active"}`;
+    el.vaultModal?.classList.remove("hidden");
+  } else {
+    el.vaultPinError.textContent = "";
+    el.vaultPinDigits.forEach((d) => (d.value = ""));
+    el.vaultPinModal?.classList.remove("hidden");
+    el.vaultPinDigits[0]?.focus();
+  }
+}
+
+async function syncVaultGames() {
+  if (!vault.isUnlocked()) {
+    state.vaultGames = [];
+    updateVaultBadge();
+    await renderDashboard();
+    return;
+  }
+  try {
+    state.vaultGames = await vault.listGames();
+    // Cache cover icons locally in IndexedDB metadata
+    for (const g of state.vaultGames) {
+      const cacheId = `vault_cache__${g.gameId}`;
+      const existing = await db.getRom(cacheId);
+      if (existing && g.coverDataUrl && existing.coverDataUrl !== g.coverDataUrl) {
+        existing.coverDataUrl = g.coverDataUrl;
+        await db.putRom(existing);
+      }
+    }
+    updateVaultBadge();
+    await renderDashboard();
+  } catch (err) {
+    console.warn("Vault sync warning:", err);
+    showToast(err.message || "Vault sync failed", false);
+  }
+}
+
+async function syncActiveVaultSave() {
+  if (!state.activeRom || state.activeRom.kind !== "vault" || !vault.isUnlocked()) return;
+  const savBytes = emu.getSaveBytes();
+  if (!savBytes || savBytes.byteLength === 0) return;
+  try {
+    await vault.updateGameSave(state.activeRom.gameId, savBytes);
+    const { uint8ToBase64 } = await import("/static/js/vault.js");
+    state.activeRom.saveBase64 = uint8ToBase64(savBytes);
+    const entry = state.vaultGames.find((g) => g.gameId === state.activeRom.gameId);
+    if (entry) entry.saveBase64 = state.activeRom.saveBase64;
+  } catch (err) {
+    console.warn("Vault save sync failed:", err);
+  }
+}
+
+async function submitVaultPin() {
+  const pin = el.vaultPinDigits.map((d) => d.value.trim()).join("");
+  if (!/^\d{4}$/.test(pin)) {
+    el.vaultPinError.textContent = "Enter all 4 digits.";
+    return;
+  }
+  el.vaultPinError.textContent = "Unlocking...";
+  try {
+    await vault.unlockWithPin(pin);
+    closeVaultModals();
+    updateVaultBadge();
+    await syncVaultGames();
+    showToast("Personal Vault Unlocked");
+    openVaultUi();
+  } catch (err) {
+    sfx.playBack();
+    el.vaultPinError.textContent = err.message || "Invalid PIN.";
+    el.vaultPinDigits.forEach((d) => (d.value = ""));
+    el.vaultPinDigits[0]?.focus();
+  }
+}
+
+el.vaultPinDigits.forEach((input, idx) => {
+  input.addEventListener("input", () => {
+    input.value = input.value.replace(/\D/g, "").slice(0, 1);
+    if (input.value && idx < el.vaultPinDigits.length - 1) {
+      el.vaultPinDigits[idx + 1].focus();
+    } else if (input.value && idx === el.vaultPinDigits.length - 1) {
+      submitVaultPin();
+    }
+  });
+  input.addEventListener("keydown", (ev) => {
+    if (ev.key === "Backspace" && !input.value && idx > 0) {
+      el.vaultPinDigits[idx - 1].focus();
+    } else if (ev.key === "Enter") {
+      submitVaultPin();
+    }
+  });
+});
+
+el.vaultBtn?.addEventListener("click", openVaultUi);
+el.vaultPinCancel?.addEventListener("click", closeVaultModals);
+el.vaultPinSubmit?.addEventListener("click", submitVaultPin);
+el.vaultCloseBtn?.addEventListener("click", closeVaultModals);
+
+el.vaultLockBtn?.addEventListener("click", async () => {
+  vault.lock();
+  state.vaultGames = [];
+  closeVaultModals();
+  updateVaultBadge();
+  await renderDashboard();
+  showToast("Vault Locked", false);
+});
+
+el.vaultSyncBtn?.addEventListener("click", async () => {
+  await syncVaultGames();
+  showToast(`Synced ${state.vaultGames.length} Vault game(s)`, false);
+});
+
+el.vaultRomInput?.addEventListener("change", (ev) => {
+  const file = ev.target.files?.[0];
+  if (!file) return;
+  pendingVaultRomFile = file;
+  el.vaultRomLabel.textContent = file.name;
+  if (!el.vaultTitleInput.value.trim()) {
+    el.vaultTitleInput.value = file.name.replace(/\.(gba|bin)$/i, "");
+  }
+});
+
+el.vaultCoverInput?.addEventListener("change", async (ev) => {
+  const file = ev.target.files?.[0];
+  if (!file) return;
+  try {
+    pendingVaultCoverDataUrl = await resizeCoverToWebP(file, 300);
+    el.vaultCoverLabel.textContent = `Ready: ${file.name}`;
+  } catch {
+    pendingVaultCoverDataUrl = "";
+    el.vaultCoverLabel.textContent = "Cover resize failed";
+  }
+});
+
+el.vaultUploadBtn?.addEventListener("click", async () => {
+  if (!pendingVaultRomFile) {
+    el.vaultUploadStatus.textContent = "Select a .gba file first.";
+    return;
+  }
+  const title = el.vaultTitleInput.value.trim() || pendingVaultRomFile.name.replace(/\.(gba|bin)$/i, "");
+  el.vaultUploadBtn.disabled = true;
+  el.vaultProgressWrap.classList.remove("hidden");
+  el.vaultProgressBar.style.width = "0%";
+  el.vaultUploadStatus.textContent = `Uploading "${title}" chunks to Firestore...`;
+
+  try {
+    const romBytes = new Uint8Array(await pendingVaultRomFile.arrayBuffer());
+    const uploaded = await vault.uploadGame({
+      title,
+      romBytes,
+      coverDataUrl: pendingVaultCoverDataUrl,
+      onProgress: (pct, done, total) => {
+        el.vaultProgressBar.style.width = `${Math.round(pct * 100)}%`;
+        el.vaultUploadStatus.textContent = `Uploading chunk ${done}/${total}...`;
+      },
+    });
+    // Pre-cache locally in IndexedDB right away
+    await db.putRom({
+      id: `vault_cache__${uploaded.gameId}`,
+      name: uploaded.title,
+      coverDataUrl: uploaded.coverDataUrl,
+      bytes: romBytes.buffer.slice(romBytes.byteOffset, romBytes.byteOffset + romBytes.byteLength),
+      addedAt: Date.now(),
+    });
+    pendingVaultRomFile = null;
+    pendingVaultCoverDataUrl = "";
+    el.vaultTitleInput.value = "";
+    el.vaultRomInput.value = "";
+    el.vaultCoverInput.value = "";
+    el.vaultRomLabel.textContent = "Choose .gba ROM";
+    el.vaultCoverLabel.textContent = "Optional Cover (.png/.jpg)";
+    el.vaultUploadStatus.textContent = `Uploaded "${uploaded.title}" (${uploaded.chunkCount} chunks)!`;
+    await syncVaultGames();
+    showToast(`Uploaded "${uploaded.title}" to Vault`);
+  } catch (err) {
+    el.vaultUploadStatus.textContent = err.message || "Upload failed.";
+  } finally {
+    el.vaultUploadBtn.disabled = false;
+  }
+});
+
 // Boot Console OS & initialize mGBA WASM runtime
 (async () => {
   try {
@@ -1221,7 +1555,11 @@ setInterval(updateClock, 15000);
     console.error("mGBA init error:", err);
     el.coreBadge.textContent = "mGBA Error";
   }
+  updateVaultBadge();
   await refreshLibrary();
+  if (vault.isUnlocked()) {
+    syncVaultGames();
+  }
   net.connect();
   requestAnimationFrame(tick);
 })();

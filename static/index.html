@@ -25,6 +25,7 @@
     </div>
 
     <div class="sys-status">
+      <button id="vault-btn" class="pill pill-btn" type="button" title="Personal Firebase Vault">🔒 Vault</button>
       <button id="sfx-toggle-btn" class="pill pill-btn" type="button" title="Toggle PS5 UI Sounds">PS5 Audio: Click to Enable</button>
       <span id="input-badge" class="pill">Keyboard</span>
       <span id="net-badge" class="pill pill-muted">Offline</span>
@@ -158,11 +159,79 @@
           <span class="cc-label">Audio</span>
           <span class="cc-sub" id="cc-sub-mute">Unmuted</span>
         </button>
+        <button class="cc-card" data-action="vault" type="button">
+          <span class="cc-icon" id="cc-icon-vault">🔒</span>
+          <span class="cc-label">Vault</span>
+          <span class="cc-sub" id="cc-sub-vault">Locked</span>
+        </button>
         <button class="cc-card cc-card-danger" data-action="home" type="button">
           <span class="cc-icon">⌂</span>
           <span class="cc-label">Return Home</span>
           <span class="cc-sub">Save SRAM &amp; Exit</span>
         </button>
+      </div>
+    </div>
+  </div>
+
+  <!-- 4-Digit Vault PIN Modal -->
+  <div id="vault-pin-modal" class="modal-overlay hidden" role="dialog" aria-modal="true" aria-label="Unlock Personal Vault">
+    <div class="modal-card">
+      <div class="cc-eyebrow">PERSONAL FIREBASE VAULT</div>
+      <h2 class="modal-title">Enter 4-Digit PIN</h2>
+      <p class="modal-desc">Unlocks your private Firestore ROM &amp; .sav library on this browser.</p>
+      <div class="pin-row" id="vault-pin-row">
+        <input class="pin-digit" type="password" inputmode="numeric" maxlength="1" pattern="[0-9]*" autocomplete="off" aria-label="PIN Digit 1" />
+        <input class="pin-digit" type="password" inputmode="numeric" maxlength="1" pattern="[0-9]*" autocomplete="off" aria-label="PIN Digit 2" />
+        <input class="pin-digit" type="password" inputmode="numeric" maxlength="1" pattern="[0-9]*" autocomplete="off" aria-label="PIN Digit 3" />
+        <input class="pin-digit" type="password" inputmode="numeric" maxlength="1" pattern="[0-9]*" autocomplete="off" aria-label="PIN Digit 4" />
+      </div>
+      <div id="vault-pin-error" class="modal-error" role="alert"></div>
+      <div class="modal-actions">
+        <button id="vault-pin-cancel" class="btn btn-ghost" type="button">Cancel</button>
+        <button id="vault-pin-submit" class="btn btn-primary" type="button">Unlock</button>
+      </div>
+    </div>
+  </div>
+
+  <!-- Vault Manager & Upload Modal -->
+  <div id="vault-modal" class="modal-overlay hidden" role="dialog" aria-modal="true" aria-label="Firebase Vault Manager">
+    <div class="modal-card modal-card-wide">
+      <div class="vault-modal-head">
+        <div>
+          <div class="cc-eyebrow">PERSONAL FIREBASE VAULT · UNLOCKED</div>
+          <h2 class="modal-title">Upload to Firebase Vault</h2>
+          <div id="vault-uid-label" class="modal-desc">Anonymous Auth Active</div>
+        </div>
+        <div class="vault-head-btns">
+          <button id="vault-sync-btn" class="pill pill-btn" type="button">Sync List</button>
+          <button id="vault-lock-btn" class="pill pill-btn pill-danger" type="button">Lock Vault</button>
+        </div>
+      </div>
+
+      <div class="vault-form">
+        <label class="vault-field">
+          <span>Game Title</span>
+          <input id="vault-title-input" type="text" placeholder="My GBA Game" maxlength="64" />
+        </label>
+        <div class="vault-pickers">
+          <label class="vault-picker-btn">
+            <span id="vault-rom-label">Choose .gba ROM</span>
+            <input id="vault-rom-input" type="file" accept=".gba,.bin" hidden />
+          </label>
+          <label class="vault-picker-btn">
+            <span id="vault-cover-label">Optional Cover (.png/.jpg)</span>
+            <input id="vault-cover-input" type="file" accept="image/png,image/jpeg,image/webp" hidden />
+          </label>
+        </div>
+        <div id="vault-upload-progress-wrap" class="vault-progress-wrap hidden">
+          <div id="vault-upload-progress-bar" class="vault-progress-bar"></div>
+        </div>
+        <div id="vault-upload-status" class="modal-desc">ROMs are chunked (~700 KB) into Firestore; covers resize to 300x300 WebP.</div>
+      </div>
+
+      <div class="modal-actions">
+        <button id="vault-close-btn" class="btn btn-ghost" type="button">Close</button>
+        <button id="vault-upload-btn" class="btn btn-primary" type="button">Upload to Vault</button>
       </div>
     </div>
   </div>

@@ -12,13 +12,19 @@ Responsibilities:
 from __future__ import annotations
 
 import json
+import os
 import secrets
 import socket
 import time
 from dataclasses import dataclass, field
 from pathlib import Path
-from typing import Dict, Optional
+from typing import Dict, List, Optional
 from urllib.parse import quote
+
+try:
+    from dotenv import load_dotenv
+except ImportError:
+    load_dotenv = None
 
 from fastapi import FastAPI, Request, WebSocket, WebSocketDisconnect
 from fastapi.responses import FileResponse, HTMLResponse, JSONResponse
@@ -26,6 +32,8 @@ from fastapi.staticfiles import StaticFiles
 from starlette.types import ASGIApp, Message, Receive, Scope, Send
 
 BASE_DIR = Path(__file__).resolve().parent
+if load_dotenv is not None:
+    load_dotenv(BASE_DIR / ".env")
 STATIC_DIR = BASE_DIR / "static"
 STATIC_DIR.mkdir(parents=True, exist_ok=True)
 
@@ -246,6 +254,42 @@ app = FastAPI(title="GBA Web Console", docs_url=None, redoc_url=None)
 app.add_middleware(SecurityHeadersMiddleware)
 app.mount("/static", StaticFiles(directory=str(STATIC_DIR)), name="static")
 
+
+class VaultRateLimiter:
+    """In-memory brute-force protection for 4-digit Vault PIN checks."""
+
+    def __init__(self, max_failures: int = 5, window_sec: float = 300.0, lockout_sec: float = 60.0) -> None:
+        self.max_failures = max_failures
+        self.window_sec = window_sec
+        self.lockout_sec = lockout_sec
+        self.failures: Dict[str, List[float]] = {}
+        self.locked_until: Dict[str, float] = {}
+
+    def check_blocked(self, client_ip: str) -> Optional[int]:
+        now = time.monotonic()
+        until = self.locked_until.get(client_ip, 0.0)
+        if until > now:
+            return int(until - now) + 1
+        return None
+
+    def record_failure(self, client_ip: str) -> Optional[int]:
+        now = time.monotonic()
+        recent = [ts for ts in self.failures.get(client_ip, []) if (now - ts) <= self.window_sec]
+        recent.append(now)
+        self.failures[client_ip] = recent
+        if len(recent) >= self.max_failures:
+            self.locked_until[client_ip] = now + self.lockout_sec
+            self.failures[client_ip] = []
+            return int(self.lockout_sec)
+        return None
+
+    def reset(self, client_ip: str) -> None:
+        self.failures.pop(client_ip, None)
+        self.locked_until.pop(client_ip, None)
+
+
+vault_limiter = VaultRateLimiter()
+
 RELAY_TYPES = frozenset(
     {
         "signal",
@@ -282,6 +326,61 @@ def _detect_lan_ipv4() -> str:
 @app.get("/health")
 async def health() -> JSONResponse:
     return JSONResponse({"status": "ok", "active_rooms": len(manager.rooms)})
+
+
+@app.post("/api/vault/unlock")
+async def vault_unlock(request: Request) -> JSONResponse:
+    forwarded_for = request.headers.get("x-forwarded-for", "").split(",")[0].strip()
+    client_ip = forwarded_for or (request.client.host if request.client else "unknown")
+
+    retry_after = vault_limiter.check_blocked(client_ip)
+    if retry_after is not None:
+        return JSONResponse(
+            {"unlocked": False, "error": f"Too many attempts. Try again in {retry_after}s."},
+            status_code=429,
+        )
+
+    expected_pin = os.environ.get("VAULT_PIN", "").strip()
+    if len(expected_pin) != 4 or not expected_pin.isdigit():
+        return JSONResponse(
+            {"unlocked": False, "error": "Vault PIN is not configured on the server."},
+            status_code=503,
+        )
+
+    try:
+        body = await request.json()
+    except Exception:
+        return JSONResponse({"unlocked": False, "error": "Invalid JSON body."}, status_code=400)
+
+    pin = str(body.get("pin", "")).strip() if isinstance(body, dict) else ""
+    if len(pin) != 4 or not pin.isdigit():
+        vault_limiter.record_failure(client_ip)
+        return JSONResponse({"unlocked": False, "error": "PIN must be 4 digits."}, status_code=400)
+
+    if not secrets.compare_digest(pin, expected_pin):
+        locked_for = vault_limiter.record_failure(client_ip)
+        if locked_for is not None:
+            return JSONResponse(
+                {"unlocked": False, "error": f"Too many failed PINs. Locked for {locked_for}s."},
+                status_code=429,
+            )
+        return JSONResponse({"unlocked": False, "error": "Incorrect PIN."}, status_code=401)
+
+    firebase_config = {
+        "apiKey": os.environ.get("FIREBASE_API_KEY", "").strip(),
+        "authDomain": os.environ.get("FIREBASE_AUTH_DOMAIN", "").strip(),
+        "projectId": os.environ.get("FIREBASE_PROJECT_ID", "").strip(),
+        "appId": os.environ.get("FIREBASE_APP_ID", "").strip(),
+    }
+    missing = [k for k, v in firebase_config.items() if not v]
+    if missing:
+        return JSONResponse(
+            {"unlocked": False, "error": f"Missing Firebase env config: {', '.join(missing)}."},
+            status_code=503,
+        )
+
+    vault_limiter.reset(client_ip)
+    return JSONResponse({"unlocked": True, "firebaseConfig": firebase_config})
 
 
 @app.get("/api/join-info")
