@@ -217,10 +217,17 @@ class EmulatorAdapter {
     mod.toggleInput(false);
     mod.setCoreSettings({
       allowOpposingDirections: true,
-      audioBufferSize: 512,
+      frameSkip: 0,
+      baseFpsTarget: 60,
+      audioSampleRate: 44100,
+      audioBufferSize: 1024,
+      videoSync: false,
+      audioSync: false,
+      threadedVideo: false,
+      timestepSync: true,
       rewindEnable: true,
-      rewindBufferCapacity: 600,
-      rewindBufferInterval: 1,
+      rewindBufferCapacity: 90,
+      rewindBufferInterval: 10,
       autoSaveStateEnable: false,
       restoreAutoSaveStateOnLoad: false,
     });
@@ -869,9 +876,14 @@ async function activateSelectedTile() {
 async function launchRom(romRecord) {
   wakeConsole();
   sfx.playLaunch();
+  if (el.canvas) {
+    el.canvas.width = 240;
+    el.canvas.height = 160;
+  }
   el.dashboard.classList.add("hidden");
   el.gameStage.classList.remove("hidden");
   el.controlCenter.classList.add("hidden");
+  document.body.classList.add("is-playing");
   try {
     state.speed = 1;
     state.rewinding = false;
@@ -891,13 +903,24 @@ async function launchRom(romRecord) {
     state.fpsFrames = 0;
     state.fpsLastTs = performance.now();
 
+    console.info("[GBA Boot Diagnostic]", {
+      crossOriginIsolated: window.crossOriginIsolated,
+      canvasSize: el.canvas ? `${el.canvas.width}x${el.canvas.height}` : "none",
+      audioState: emu.mod?.SDL2?.audioContext?.state || "unavailable",
+      speedMultiplier: emu.mod?.getFastForwardMultiplier?.() ?? state.speed,
+      timingMode: emu.mod?.getMainLoopTimingMode?.() ?? "unknown",
+      timingValue: emu.mod?.getMainLoopTimingValue?.() ?? "unknown",
+    });
+
     el.ccGameName.textContent = romRecord.name;
     updateControlCenterUI();
     await refreshControlCenterSaveBadge();
   } catch (err) {
     console.error("Failed to launch ROM:", err);
+    document.body.classList.remove("is-playing");
     el.gameStage.classList.add("hidden");
     el.dashboard.classList.remove("hidden");
+    ensureTickLoop();
     sfx.playBack();
     sfx.startAmbience();
     showToast(`Failed to boot ROM: ${err?.message || "Unknown error"}`, false);
@@ -926,6 +949,8 @@ async function openControlCenter() {
   if (state.screen !== "playing") return;
   state.screen = "menu";
   state.ccIndex = 0;
+  document.body.classList.remove("is-playing");
+  ensureTickLoop();
   sfx.playMenuOpen();
   emu.pause();
   syncActiveVaultSave();
@@ -938,6 +963,7 @@ function resumeFromMenu() {
   if (state.screen !== "menu") return;
   sfx.playMenuClose();
   state.screen = "playing";
+  document.body.classList.add("is-playing");
   el.controlCenter.classList.add("hidden");
   emu.resume();
 }
@@ -1045,6 +1071,8 @@ async function executeControlAction(action) {
       state.rewinding = false;
       state.activeRom = null;
       state.screen = "home";
+      document.body.classList.remove("is-playing");
+      ensureTickLoop();
       el.controlCenter.classList.add("hidden");
       el.gameStage.classList.add("hidden");
       el.dashboard.classList.remove("hidden");
@@ -1128,12 +1156,20 @@ window.addEventListener("keydown", (ev) => {
   if (bit) {
     if (state.screen === "playing") ev.preventDefault();
     state.keyboardMask |= bit;
+    if (state.screen === "playing") {
+      emu.setKeys(state.keyboardMask | state.phoneMask | state.gamepadMask);
+    }
   }
 });
 
 window.addEventListener("keyup", (ev) => {
   const bit = KEY_MAP[ev.code];
-  if (bit) state.keyboardMask &= ~bit;
+  if (bit) {
+    state.keyboardMask &= ~bit;
+    if (state.screen === "playing") {
+      emu.setKeys(state.keyboardMask | state.phoneMask | state.gamepadMask);
+    }
+  }
 });
 
 window.addEventListener("pointerdown", () => {
@@ -1415,10 +1451,59 @@ function handleMenuNavigationEdges(mask) {
 // 8. MAIN LOOP (PARTICLES + INPUT FUSION + FPS / FRAME-TIME TELEMETRY)
 // ============================================================================
 
-function tick(now) {
-  renderParticles();
+let hasGamepad = Boolean(
+  navigator.getGamepads && Array.from(navigator.getGamepads()).some((p) => p && p.connected)
+);
+let tickRafId = 0;
 
-  const gp = pollGamepad();
+function updateFpsHud(now) {
+  if (state.screen !== "playing") return;
+  if (now - state.fpsLastTs < 500) return;
+  const elapsedSec = (now - state.fpsLastTs) / 1000;
+  const fps = Math.round(state.fpsFrames / Math.max(0.1, elapsedSec));
+  if (state.fpsModeIdx === 0) {
+    el.hudFps.textContent = `${fps} FPS · ${state.emaFrameMs.toFixed(1)}ms`;
+  } else if (state.fpsModeIdx === 1) {
+    el.hudFps.textContent = `${fps} FPS`;
+  }
+  state.fpsFrames = 0;
+  state.fpsLastTs = now;
+}
+
+function ensureTickLoop() {
+  if (!tickRafId && (state.screen !== "playing" || hasGamepad)) {
+    tickRafId = requestAnimationFrame(tick);
+  }
+}
+
+window.addEventListener("gamepadconnected", () => {
+  hasGamepad = true;
+  ensureTickLoop();
+});
+
+window.addEventListener("gamepaddisconnected", () => {
+  hasGamepad = Boolean(
+    navigator.getGamepads && Array.from(navigator.getGamepads()).some((p) => p && p.connected)
+  );
+  if (!hasGamepad) {
+    state.gamepadMask = 0;
+    state.prevMenuHome = false;
+  }
+});
+
+setInterval(() => {
+  updateFpsHud(performance.now());
+}, 500);
+
+function tick(now) {
+  tickRafId = 0;
+  if (state.screen === "playing" && !hasGamepad) return;
+
+  if (state.screen !== "playing") {
+    renderParticles();
+  }
+
+  const gp = hasGamepad ? pollGamepad() : { mask: 0, home: false };
   state.gamepadMask = gp.mask;
   if (gp.home && !state.prevMenuHome) {
     if (state.screen === "playing") openControlCenter();
@@ -1430,22 +1515,11 @@ function tick(now) {
 
   if (state.screen === "playing") {
     emu.setKeys(merged);
-    if (now - state.fpsLastTs >= 500) {
-      const elapsedSec = (now - state.fpsLastTs) / 1000;
-      const fps = Math.round(state.fpsFrames / Math.max(0.1, elapsedSec));
-      if (state.fpsModeIdx === 0) {
-        el.hudFps.textContent = `${fps} FPS · ${state.emaFrameMs.toFixed(1)}ms`;
-      } else if (state.fpsModeIdx === 1) {
-        el.hudFps.textContent = `${fps} FPS`;
-      }
-      state.fpsFrames = 0;
-      state.fpsLastTs = now;
-    }
   } else {
     handleMenuNavigationEdges(merged);
   }
 
-  requestAnimationFrame(tick);
+  ensureTickLoop();
 }
 
 // ============================================================================
@@ -1817,5 +1891,5 @@ el.vaultUploadBtn?.addEventListener("click", async () => {
     syncVaultGames();
   }
   net.connect();
-  requestAnimationFrame(tick);
+  ensureTickLoop();
 })();
