@@ -1,12 +1,13 @@
 /**
- * console.js — PS5 Console OS, IndexedDB Library, @thenick775/mgba-wasm@2.6.0 Adapter,
- * Keyboard/Gamepad/Phone Input Fusion, & PS Control Center.
+ * console.js — PS5 Console OS, Built-in Free-For-All Homebrew Arcade,
+ * PS5 Web Audio Soundscape, Particle Backdrop, IndexedDB Library,
+ * @thenick775/mgba-wasm@2.6.0 Adapter, & Unified Input Fusion.
  */
 
 import { GbaNetClient, renderQRToCanvas } from "/static/js/net.js";
+import { PS5SoundEngine } from "/static/js/ps5_audio.js";
 import mGBA from "/static/core/mgba.js";
 
-// GBA active-high key bitmask shared with pad.js
 export const GBA_KEY = {
   A: 0x001,
   B: 0x002,
@@ -33,6 +34,46 @@ const KEY_TO_MGBA_NAME = [
   [GBA_KEY.L, "l"],
 ];
 
+// Original, legal, free-for-all GBA homebrew games built into static/homebrew/
+const FREE_HOMEBREW_CATALOG = [
+  {
+    id: "__hb_neon_breaker__",
+    kind: "homebrew",
+    filename: "neon_breaker.gba",
+    url: "/static/homebrew/neon_breaker.gba",
+    name: "Neon Breaker",
+    headerTitle: "FREE ARCADE",
+    shortCode: "NB",
+    description: "60 FPS Neon Brick Breaker with GBA chiptune SFX. Left/Right to steer, A to launch, B to dash.",
+    hue: 196,
+    size: 32768,
+  },
+  {
+    id: "__hb_star_runner__",
+    kind: "homebrew",
+    filename: "star_runner.gba",
+    url: "/static/homebrew/star_runner.gba",
+    name: "Star Runner",
+    headerTitle: "FREE ARCADE",
+    shortCode: "SR",
+    description: "60 FPS Space Meteor Dodger. D-Pad to pilot, hold A for thruster boost, Start to reset.",
+    hue: 268,
+    size: 32768,
+  },
+  {
+    id: "__hb_pad_tester__",
+    kind: "homebrew",
+    filename: "pad_tester.gba",
+    url: "/static/homebrew/pad_tester.gba",
+    name: "DualSense Pad Test",
+    headerTitle: "DIAGNOSTIC",
+    shortCode: "PT",
+    description: "Interactive hardware button & chiptune verifier for Phone DualSense, Keyboard, and Gamepads.",
+    hue: 326,
+    size: 32768,
+  },
+];
+
 function uint8ToBase64(bytes) {
   let binary = "";
   const step = 0x8000;
@@ -43,7 +84,7 @@ function uint8ToBase64(bytes) {
 }
 
 // ============================================================================
-// 1. INDEXEDDB LIBRARY & SAVE-STATE THUMBNAIL STORE
+// 1. INDEXEDDB LIBRARY, PLAYTIME & SAVE-STATE THUMBNAIL STORE
 // ============================================================================
 
 class ConsoleDB {
@@ -54,7 +95,7 @@ class ConsoleDB {
   async open() {
     if (this.db) return this.db;
     this.db = await new Promise((resolve, reject) => {
-      const req = indexedDB.open("gba_console_db", 1);
+      const req = indexedDB.open("gba_console_db", 2);
       req.onupgradeneeded = () => {
         const db = req.result;
         if (!db.objectStoreNames.contains("roms")) {
@@ -65,6 +106,9 @@ class ConsoleDB {
         }
         if (!db.objectStoreNames.contains("states")) {
           db.createObjectStore("states", { keyPath: "romId" });
+        }
+        if (!db.objectStoreNames.contains("playtime")) {
+          db.createObjectStore("playtime", { keyPath: "romId" });
         }
       };
       req.onsuccess = () => resolve(req.result);
@@ -100,6 +144,7 @@ class ConsoleDB {
     await this._req(this._tx("roms", "readwrite").delete(romId));
     await this._req(this._tx("saves", "readwrite").delete(romId));
     await this._req(this._tx("states", "readwrite").delete(romId));
+    await this._req(this._tx("playtime", "readwrite").delete(romId));
   }
 
   async getStateMeta(romId) {
@@ -115,6 +160,23 @@ class ConsoleDB {
         slot,
         thumbnail: thumbnailDataUrl,
         savedAt: Date.now(),
+      })
+    );
+  }
+
+  async getPlaytimeMs(romId) {
+    await this.open();
+    const rec = await this._req(this._tx("playtime").get(romId));
+    return rec?.totalMs || 0;
+  }
+
+  async addPlaytimeMs(romId, deltaMs) {
+    await this.open();
+    const cur = await this.getPlaytimeMs(romId);
+    await this._req(
+      this._tx("playtime", "readwrite").put({
+        romId,
+        totalMs: cur + Math.max(0, deltaMs),
       })
     );
   }
@@ -139,7 +201,6 @@ class EmulatorAdapter {
     if (this.ready) return true;
     const mod = await mGBA({ canvas: this.canvas });
     await mod.FSInit();
-    // Route all input through our unified Keyboard + Gamepad + Phone mapper
     mod.toggleInput(false);
     mod.setCoreSettings({
       allowOpposingDirections: true,
@@ -154,7 +215,6 @@ class EmulatorAdapter {
         if (this.onFrameCallback) this.onFrameCallback();
       },
       saveDataUpdatedCallback: () => {
-        // Debounce IDBFS sync when game writes battery save data
         clearTimeout(this._syncTimer);
         this._syncTimer = setTimeout(() => {
           this.mod?.FSSync().catch(() => {});
@@ -178,10 +238,20 @@ class EmulatorAdapter {
     await this.init();
     this.releaseAllKeys();
 
+    let bytes;
+    if (romRecord.bytes) {
+      bytes = new Uint8Array(romRecord.bytes);
+    } else if (romRecord.url) {
+      const res = await fetch(romRecord.url);
+      if (!res.ok) throw new Error(`Failed to fetch ${romRecord.url}`);
+      bytes = new Uint8Array(await res.arrayBuffer());
+    } else {
+      throw new Error("No ROM bytes or URL provided.");
+    }
+
     const paths = this.mod.filePaths();
     const safeName = this.sanitizeFilename(romRecord.id, romRecord.filename || `${romRecord.name}.gba`);
     const romPath = `${paths.gamePath}/${safeName}`;
-    const bytes = new Uint8Array(romRecord.bytes);
 
     this.mod.FS.writeFile(romPath, bytes);
     const loaded = this.mod.loadGame(romPath);
@@ -303,14 +373,19 @@ class EmulatorAdapter {
 }
 
 // ============================================================================
-// 3. CONSOLE OS CONTROLLER
+// 3. PS5 CONSOLE OS CONTROLLER + PARTICLES
 // ============================================================================
 
 const db = new ConsoleDB();
 const net = new GbaNetClient("host");
+const sfx = new PS5SoundEngine();
 
 const el = {
   ambientBg: document.getElementById("ambient-bg"),
+  particlesCanvas: document.getElementById("ps5-particles"),
+  bootSplash: document.getElementById("boot-splash"),
+  sysTabs: Array.from(document.querySelectorAll(".sys-tab")),
+  sfxToggleBtn: document.getElementById("sfx-toggle-btn"),
   coreBadge: document.getElementById("core-badge"),
   inputBadge: document.getElementById("input-badge"),
   netBadge: document.getElementById("net-badge"),
@@ -322,10 +397,14 @@ const el = {
   dashboard: document.getElementById("dashboard"),
   carousel: document.getElementById("game-carousel"),
   heroTag: document.getElementById("hero-tag"),
+  heroPlaytime: document.getElementById("hero-playtime"),
   heroTitle: document.getElementById("hero-title"),
   heroSubtitle: document.getElementById("hero-subtitle"),
   heroPrimaryBtn: document.getElementById("hero-primary-btn"),
   heroSecondaryBtn: document.getElementById("hero-secondary-btn"),
+  heroStateCard: document.getElementById("hero-state-card"),
+  heroStateThumb: document.getElementById("hero-state-thumb"),
+  heroStateTime: document.getElementById("hero-state-time"),
   romFileInput: document.getElementById("rom-file-input"),
   gameStage: document.getElementById("game-stage"),
   canvas: document.getElementById("gba-canvas"),
@@ -348,16 +427,22 @@ const el = {
   toastStack: document.getElementById("toast-stack"),
 };
 
+const FILTER_MODES = ["Pixel Crisp", "Subtle LCD Grid", "CRT Scanlines"];
+
 const state = {
+  booted: false,
   screen: "home", // "home" | "playing" | "menu"
+  activeTab: "all", // "all" | "homebrew" | "user"
   roms: [],
   selectedIndex: 0,
   ccIndex: 0,
   activeRom: null,
+  sessionStartTs: 0,
   speed: 1,
   rewinding: false,
-  lcdFilter: false,
+  filterIdx: 0,
   muted: false,
+  sfxOn: true,
   keyboardMask: 0,
   phoneMask: 0,
   gamepadMask: 0,
@@ -371,12 +456,79 @@ const emu = new EmulatorAdapter(el.canvas, () => {
   state.fpsFrames++;
 });
 
-function showToast(message) {
+// ============================================================================
+// 4. PS5 STARDUST PARTICLES & BOOT SPLASH
+// ============================================================================
+
+const pCtx = el.particlesCanvas?.getContext("2d");
+const particles = Array.from({ length: 42 }, (_, i) => ({
+  x: Math.random(),
+  y: Math.random(),
+  r: 0.8 + Math.random() * 2.1,
+  vx: (Math.random() - 0.5) * 0.00018,
+  vy: -0.00008 - Math.random() * 0.00022,
+  alpha: 0.15 + Math.random() * 0.45,
+  gold: i % 3 === 0,
+}));
+
+function renderParticles() {
+  if (!pCtx || state.screen === "playing") return;
+  const w = (el.particlesCanvas.width = window.innerWidth);
+  const h = (el.particlesCanvas.height = window.innerHeight);
+  pCtx.clearRect(0, 0, w, h);
+
+  for (const p of particles) {
+    p.x += p.vx;
+    p.y += p.vy;
+    if (p.y < -0.02) p.y = 1.02;
+    if (p.x < -0.02) p.x = 1.02;
+    if (p.x > 1.02) p.x = -0.02;
+
+    pCtx.beginPath();
+    pCtx.arc(p.x * w, p.y * h, p.r, 0, Math.PI * 2);
+    pCtx.fillStyle = p.gold
+      ? `rgba(251, 191, 36, ${p.alpha})`
+      : `rgba(125, 211, 252, ${p.alpha})`;
+    pCtx.fill();
+  }
+}
+
+function wakeConsole() {
+  if (state.booted) return;
+  state.booted = true;
+  sfx.unlock();
+  emu.unlockAudio();
+  sfx.playStartup();
+  sfx.startAmbience();
+  if (el.bootSplash) {
+    el.bootSplash.classList.add("is-fading");
+    setTimeout(() => el.bootSplash?.classList.add("hidden"), 450);
+  }
+}
+
+el.bootSplash?.addEventListener("click", wakeConsole);
+
+el.sfxToggleBtn?.addEventListener("click", () => {
+  wakeConsole();
+  state.sfxOn = !state.sfxOn;
+  sfx.setSfxEnabled(state.sfxOn);
+  el.sfxToggleBtn.textContent = state.sfxOn ? "SFX: On" : "SFX: Off";
+  if (state.sfxOn) {
+    sfx.playSelect();
+    if (state.screen === "home") sfx.startAmbience();
+  } else {
+    sfx.stopAmbience();
+  }
+});
+
+function showToast(message, playSound = true) {
   const node = document.createElement("div");
   node.className = "toast";
-  node.textContent = message;
+  node.innerHTML = `<span class="toast-dot"></span><span class="toast-text"></span>`;
+  node.querySelector(".toast-text").textContent = message;
   el.toastStack.appendChild(node);
-  setTimeout(() => node.remove(), 3200);
+  if (playSound && state.booted) sfx.playTrophy();
+  setTimeout(() => node.remove(), 3400);
 }
 
 function hashHue(str) {
@@ -409,18 +561,47 @@ function formatBytes(n) {
   return `${Math.round(n / 1024)} KB`;
 }
 
+function formatPlaytime(ms) {
+  const mins = Math.floor(ms / 60000);
+  if (mins < 1) return "New";
+  if (mins < 60) return `${mins}m played`;
+  const hrs = Math.floor(mins / 60);
+  return `${hrs}h ${mins % 60}m played`;
+}
+
 // ============================================================================
-// 4. DASHBOARD & CAROUSEL RENDERING
+// 5. DASHBOARD, TABS & CAROUSEL RENDERING
 // ============================================================================
 
 function getCarouselItems() {
-  return [
-    { kind: "add", id: "__add__", name: "Add ROM", headerTitle: "IMPORT", size: 0, hue: 202 },
-    ...state.roms.map((r) => ({ kind: "rom", ...r })),
-  ];
+  const addTile = { kind: "add", id: "__add__", name: "Add ROM", headerTitle: "IMPORT", shortCode: "+", size: 0, hue: 202 };
+  const userRoms = state.roms.map((r) => ({ kind: "rom", ...r }));
+  if (state.activeTab === "homebrew") {
+    return [...FREE_HOMEBREW_CATALOG];
+  }
+  if (state.activeTab === "user") {
+    return [addTile, ...userRoms];
+  }
+  return [addTile, ...FREE_HOMEBREW_CATALOG, ...userRoms];
 }
 
-function renderDashboard() {
+function switchTab(tabName) {
+  if (state.activeTab === tabName) return;
+  state.activeTab = tabName;
+  el.sysTabs.forEach((t) => t.classList.toggle("is-active", t.dataset.tab === tabName));
+  state.selectedIndex = tabName === "all" ? 1 : 0;
+  sfx.playMove(1);
+  renderDashboard();
+}
+
+el.sysTabs.forEach((btn) => {
+  btn.addEventListener("click", () => {
+    wakeConsole();
+    switchTab(btn.dataset.tab);
+  });
+});
+
+async function renderDashboard() {
   const items = getCarouselItems();
   if (state.selectedIndex >= items.length) state.selectedIndex = Math.max(0, items.length - 1);
 
@@ -430,15 +611,21 @@ function renderDashboard() {
     tile.type = "button";
     tile.className = "game-tile" + (idx === state.selectedIndex ? " is-active" : "");
     tile.style.setProperty("--tile-hue", String(item.hue ?? 210));
+    const badgeClass = item.kind === "homebrew" ? "tile-badge tile-badge-free" : "tile-badge";
+    const badgeText = item.kind === "add" ? "NEW" : item.kind === "homebrew" ? "FREE" : "ROM";
+    const iconText = item.shortCode || item.name.slice(0, 2).toUpperCase();
     tile.innerHTML = `
-      <span class="tile-badge">${item.kind === "add" ? "NEW" : "GBA"}</span>
-      <span class="tile-icon">${item.kind === "add" ? "+" : item.name.slice(0, 2).toUpperCase()}</span>
+      <span class="${badgeClass}">${badgeText}</span>
+      <span class="tile-icon">${iconText}</span>
       <span class="tile-name"></span>
     `;
     tile.querySelector(".tile-name").textContent = item.name;
     tile.addEventListener("click", () => {
+      wakeConsole();
       if (state.selectedIndex !== idx) {
+        const dir = idx > state.selectedIndex ? 1 : -1;
         state.selectedIndex = idx;
+        sfx.playMove(dir);
         renderDashboard();
       } else {
         activateSelectedTile();
@@ -447,18 +634,36 @@ function renderDashboard() {
     el.carousel.appendChild(tile);
   });
 
+  // Smoothly scroll carousel track to keep active tile comfortably framed
+  const activeTile = el.carousel.children[state.selectedIndex];
+  if (activeTile) {
+    const offset = Math.max(0, activeTile.offsetLeft - 140);
+    el.carousel.style.transform = `translateX(-${offset}px)`;
+  }
+
   const active = items[state.selectedIndex];
   const hueA = active.hue ?? 205;
-  const hueB = (hueA + 48) % 360;
+  const hueB = (hueA + 52) % 360;
   el.ambientBg.style.setProperty("--hue-a", String(hueA));
   el.ambientBg.style.setProperty("--hue-b", String(hueB));
 
   if (active.kind === "add") {
     el.heroTag.textContent = "BRING YOUR OWN ROM";
+    el.heroPlaytime.classList.add("hidden");
     el.heroTitle.textContent = "Add a GBA ROM";
     el.heroSubtitle.textContent =
       "Select a .gba file from your computer, drag & drop onto this window, or beam one directly from your phone.";
     el.heroPrimaryBtn.querySelector("span").textContent = "Select .gba File";
+    el.heroSecondaryBtn.classList.add("hidden");
+    el.heroStateCard.classList.add("hidden");
+    return;
+  }
+
+  if (active.kind === "homebrew") {
+    el.heroTag.textContent = `FREE TO PLAY · ${active.headerTitle} · ${formatBytes(active.size)}`;
+    el.heroTitle.textContent = active.name;
+    el.heroSubtitle.textContent = active.description;
+    el.heroPrimaryBtn.querySelector("span").textContent = "Play Now";
     el.heroSecondaryBtn.classList.add("hidden");
   } else {
     el.heroTag.textContent = `GBA CARTRIDGE · ${active.headerTitle} · ${formatBytes(active.size)}`;
@@ -466,6 +671,19 @@ function renderDashboard() {
     el.heroSubtitle.textContent = "Stored locally in browser IndexedDB. Press Enter, A, or click Play to boot.";
     el.heroPrimaryBtn.querySelector("span").textContent = "Play Game";
     el.heroSecondaryBtn.classList.remove("hidden");
+  }
+
+  const activeId = active.id;
+  const [ms, st] = await Promise.all([db.getPlaytimeMs(activeId), db.getStateMeta(activeId)]);
+  if (getCarouselItems()[state.selectedIndex]?.id !== activeId) return;
+  el.heroPlaytime.textContent = formatPlaytime(ms);
+  el.heroPlaytime.classList.remove("hidden");
+  if (st && st.thumbnail) {
+    el.heroStateCard.classList.remove("hidden");
+    el.heroStateThumb.src = st.thumbnail;
+    el.heroStateTime.textContent = new Date(st.savedAt).toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" });
+  } else {
+    el.heroStateCard.classList.add("hidden");
   }
 }
 
@@ -475,10 +693,10 @@ async function refreshLibrary(selectId = null) {
     const items = getCarouselItems();
     const idx = items.findIndex((x) => x.id === selectId);
     if (idx >= 0) state.selectedIndex = idx;
-  } else if (state.roms.length > 0 && state.selectedIndex === 0) {
-    state.selectedIndex = 1;
+  } else if (state.selectedIndex === 0 && state.activeTab === "all") {
+    state.selectedIndex = 1; // Focus NEON BREAKER by default
   }
-  renderDashboard();
+  await renderDashboard();
 }
 
 async function importRomBytes(filename, uint8Bytes, { autoLaunch = false } = {}) {
@@ -509,6 +727,7 @@ async function activateSelectedTile() {
   const active = items[state.selectedIndex];
   if (!active) return;
   if (active.kind === "add") {
+    sfx.playSelect();
     el.romFileInput.click();
     return;
   }
@@ -516,6 +735,8 @@ async function activateSelectedTile() {
 }
 
 async function launchRom(romRecord) {
+  wakeConsole();
+  sfx.playLaunch();
   el.dashboard.classList.add("hidden");
   el.gameStage.classList.remove("hidden");
   el.controlCenter.classList.add("hidden");
@@ -527,10 +748,13 @@ async function launchRom(romRecord) {
     emu.setRewind(false);
     emu.setMuted(state.muted);
 
-    romRecord.lastPlayedAt = Date.now();
-    await db.putRom(romRecord);
+    if (romRecord.kind === "rom") {
+      romRecord.lastPlayedAt = Date.now();
+      await db.putRom(romRecord);
+    }
 
     state.activeRom = romRecord;
+    state.sessionStartTs = performance.now();
     state.screen = "playing";
     state.fpsFrames = 0;
     state.fpsLastTs = performance.now();
@@ -542,7 +766,9 @@ async function launchRom(romRecord) {
     console.error("Failed to launch ROM:", err);
     el.gameStage.classList.add("hidden");
     el.dashboard.classList.remove("hidden");
-    showToast("Failed to boot ROM");
+    sfx.playBack();
+    sfx.startAmbience();
+    showToast("Failed to boot ROM", false);
   }
 }
 
@@ -561,13 +787,14 @@ async function refreshControlCenterSaveBadge() {
 }
 
 // ============================================================================
-// 5. PS CONTROL CENTER OVERLAY
+// 6. PS5 CONTROL CENTER OVERLAY
 // ============================================================================
 
 async function openControlCenter() {
   if (state.screen !== "playing") return;
   state.screen = "menu";
   state.ccIndex = 0;
+  sfx.playMenuOpen();
   emu.pause();
   await refreshControlCenterSaveBadge();
   updateControlCenterUI();
@@ -576,6 +803,7 @@ async function openControlCenter() {
 
 function resumeFromMenu() {
   if (state.screen !== "menu") return;
+  sfx.playMenuClose();
   state.screen = "playing";
   el.controlCenter.classList.add("hidden");
   emu.resume();
@@ -586,8 +814,12 @@ function updateControlCenterUI() {
   if (el.ccSubRewind) el.ccSubRewind.textContent = state.rewinding ? "Rewinding" : "Off";
   el.ccSubSpeed.textContent = `${state.speed}x`;
   el.hudSpeed.textContent = state.rewinding ? "REWIND" : `${state.speed}x`;
-  el.ccSubFilter.textContent = state.lcdFilter ? "Subtle LCD Grid" : "Pixel Crisp";
-  el.lcdOverlay.classList.toggle("hidden", !state.lcdFilter);
+
+  const filterName = FILTER_MODES[state.filterIdx];
+  el.ccSubFilter.textContent = filterName;
+  el.lcdOverlay.classList.toggle("hidden", state.filterIdx === 0);
+  el.lcdOverlay.classList.toggle("is-scanlines", state.filterIdx === 2);
+
   el.ccSubMute.textContent = state.muted ? "Muted" : "Unmuted";
 }
 
@@ -603,9 +835,11 @@ async function executeControlAction(action) {
       if (ok) {
         await db.putStateMeta(state.activeRom.id, 0, thumb);
         await refreshControlCenterSaveBadge();
-        showToast("Quick Save stored in IndexedDB");
+        sfx.playSave();
+        showToast("Quick Save stored in IndexedDB", false);
       } else {
-        showToast("Quick Save failed");
+        sfx.playBack();
+        showToast("Quick Save failed", false);
       }
       break;
     }
@@ -613,38 +847,49 @@ async function executeControlAction(action) {
       if (!state.activeRom) break;
       const ok = emu.quickLoad(0);
       if (ok) {
-        showToast("Quick State loaded");
+        sfx.playSelect();
+        showToast("Quick State loaded", false);
         resumeFromMenu();
       } else {
-        showToast("No saved state in slot 0");
+        sfx.playBack();
+        showToast("No saved state in slot 0", false);
       }
       break;
     }
     case "rewind":
       state.rewinding = !state.rewinding;
       emu.setRewind(state.rewinding);
+      sfx.playSelect();
       updateControlCenterUI();
       if (state.rewinding) {
-        showToast("Rewind active (press Esc/Home to stop)");
+        showToast("Rewind active (press Esc/Home to stop)", false);
         resumeFromMenu();
       }
       break;
     case "speed":
       state.speed = state.speed === 1 ? 2 : state.speed === 2 ? 4 : 1;
       emu.setSpeed(state.speed);
+      sfx.playMove(1);
       updateControlCenterUI();
       break;
     case "filter":
-      state.lcdFilter = !state.lcdFilter;
+      state.filterIdx = (state.filterIdx + 1) % FILTER_MODES.length;
+      sfx.playMove(1);
       updateControlCenterUI();
       break;
     case "mute":
       state.muted = !state.muted;
       emu.setMuted(state.muted);
+      sfx.setMuted(state.muted);
       updateControlCenterUI();
       break;
     case "home":
+      if (state.activeRom && state.sessionStartTs > 0) {
+        await db.addPlaytimeMs(state.activeRom.id, performance.now() - state.sessionStartTs);
+      }
       await emu.quitToHome();
+      sfx.playMenuClose();
+      sfx.startAmbience();
       state.speed = 1;
       state.rewinding = false;
       state.activeRom = null;
@@ -666,7 +911,7 @@ el.ccCards.forEach((card, idx) => {
 });
 
 // ============================================================================
-// 6. UNIFIED INPUT (KEYBOARD + USB/BT GAMEPAD + PHONE CONTROLLER)
+// 7. UNIFIED INPUT (KEYBOARD + USB/BT GAMEPAD + PHONE CONTROLLER)
 // ============================================================================
 
 const KEY_MAP = {
@@ -690,7 +935,11 @@ const KEY_MAP = {
 };
 
 window.addEventListener("keydown", (ev) => {
-  // Unlock Web Audio on first keyboard interaction
+  if (!state.booted) {
+    ev.preventDefault();
+    wakeConsole();
+    return;
+  }
   emu.unlockAudio();
 
   if (ev.code === "Escape") {
@@ -710,6 +959,7 @@ window.addEventListener("keydown", (ev) => {
   if (state.screen === "home" && (ev.code === "Delete" || ev.code === "Backspace")) {
     const active = getCarouselItems()[state.selectedIndex];
     if (active && active.kind === "rom") {
+      sfx.playBack();
       db.deleteRom(active.id).then(() => refreshLibrary());
     }
     return;
@@ -728,7 +978,7 @@ window.addEventListener("keyup", (ev) => {
 });
 
 window.addEventListener("pointerdown", () => {
-  emu.unlockAudio();
+  wakeConsole();
 });
 
 function pollGamepad() {
@@ -756,19 +1006,34 @@ function pollGamepad() {
   return { mask, home };
 }
 
+const TAB_ORDER = ["all", "homebrew", "user"];
+
 function handleMenuNavigationEdges(mask) {
   const rising = mask & ~state.prevMergedMask;
   state.prevMergedMask = mask;
   if (!rising) return;
 
+  if (!state.booted) {
+    wakeConsole();
+    return;
+  }
+
   if (state.screen === "home") {
     const items = getCarouselItems();
     if (rising & GBA_KEY.LEFT) {
       state.selectedIndex = (state.selectedIndex - 1 + items.length) % items.length;
+      sfx.playMove(-1);
       renderDashboard();
     } else if (rising & GBA_KEY.RIGHT) {
       state.selectedIndex = (state.selectedIndex + 1) % items.length;
+      sfx.playMove(1);
       renderDashboard();
+    } else if (rising & GBA_KEY.L) {
+      const idx = (TAB_ORDER.indexOf(state.activeTab) - 1 + TAB_ORDER.length) % TAB_ORDER.length;
+      switchTab(TAB_ORDER[idx]);
+    } else if (rising & GBA_KEY.R) {
+      const idx = (TAB_ORDER.indexOf(state.activeTab) + 1) % TAB_ORDER.length;
+      switchTab(TAB_ORDER[idx]);
     } else if (rising & GBA_KEY.A) {
       activateSelectedTile();
     }
@@ -776,9 +1041,11 @@ function handleMenuNavigationEdges(mask) {
     const total = el.ccCards.length;
     if (rising & GBA_KEY.LEFT) {
       state.ccIndex = (state.ccIndex - 1 + total) % total;
+      sfx.playMove(-1);
       updateControlCenterUI();
     } else if (rising & GBA_KEY.RIGHT) {
       state.ccIndex = (state.ccIndex + 1) % total;
+      sfx.playMove(1);
       updateControlCenterUI();
     } else if (rising & GBA_KEY.A) {
       executeControlAction(el.ccCards[state.ccIndex]?.dataset.action);
@@ -789,10 +1056,12 @@ function handleMenuNavigationEdges(mask) {
 }
 
 // ============================================================================
-// 7. INPUT & TELEMETRY LOOP (mGBA DRIVES ITS OWN PTHREADED MAIN LOOP)
+// 8. MAIN LOOP (PARTICLES + INPUT FUSION + FPS TELEMETRY)
 // ============================================================================
 
 function tick(now) {
+  renderParticles();
+
   const gp = pollGamepad();
   state.gamepadMask = gp.mask;
   if (gp.home && !state.prevMenuHome) {
@@ -818,7 +1087,7 @@ function tick(now) {
 }
 
 // ============================================================================
-// 8. NETWORKING & FILE EVENTS
+// 9. NETWORKING & FILE EVENTS
 // ============================================================================
 
 net.addEventListener("room_created", async (ev) => {
@@ -844,7 +1113,7 @@ net.addEventListener("peer_joined", () => {
   el.pairingBadge.classList.add("is-connected");
   el.inputBadge.textContent = "Phone Connected";
   el.inputBadge.classList.add("pill-live");
-  showToast("Phone controller paired");
+  showToast("DualSense Phone Controller Paired");
 });
 
 net.addEventListener("peer_left", () => {
@@ -853,7 +1122,7 @@ net.addEventListener("peer_left", () => {
   el.inputBadge.textContent = "Keyboard";
   el.inputBadge.classList.remove("pill-live");
   el.hudTransport.textContent = "Local";
-  showToast("Phone disconnected");
+  showToast("Phone disconnected", false);
 });
 
 net.addEventListener("transport", (ev) => {
@@ -869,14 +1138,15 @@ net.addEventListener("input", (ev) => {
 
 net.addEventListener("control", (ev) => {
   if (ev.detail.action === "home") {
-    if (state.screen === "playing") openControlCenter();
+    if (!state.booted) wakeConsole();
+    else if (state.screen === "playing") openControlCenter();
     else if (state.screen === "menu") resumeFromMenu();
   }
 });
 
 net.addEventListener("rom_progress", (ev) => {
   if (ev.detail.progress === 0) {
-    showToast(`Receiving "${ev.detail.name}" from phone...`);
+    showToast(`Receiving "${ev.detail.name}" from phone...`, false);
   }
 });
 
@@ -888,9 +1158,10 @@ el.heroPrimaryBtn.addEventListener("click", activateSelectedTile);
 el.heroSecondaryBtn.addEventListener("click", async () => {
   const active = getCarouselItems()[state.selectedIndex];
   if (active && active.kind === "rom") {
+    sfx.playBack();
     await db.deleteRom(active.id);
     await refreshLibrary();
-    showToast(`Removed "${active.name}"`);
+    showToast(`Removed "${active.name}"`, false);
   }
 });
 
@@ -906,7 +1177,6 @@ el.hudMenuBtn.addEventListener("click", () => {
   if (state.screen === "playing") openControlCenter();
 });
 
-// Drag & Drop .gba ROM support
 window.addEventListener("dragover", (ev) => {
   ev.preventDefault();
   el.dashboard.classList.add("drag-over");
@@ -932,7 +1202,7 @@ setInterval(updateClock, 15000);
 (async () => {
   try {
     if (!window.crossOriginIsolated) {
-      showToast("Warning: crossOriginIsolated is false (COOP/COEP required)");
+      showToast("Warning: crossOriginIsolated is false (COOP/COEP required)", false);
     }
     await emu.init();
     const ver = emu.mod?.version;

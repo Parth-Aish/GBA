@@ -378,12 +378,15 @@ net.addEventListener("peer_left", () => {
 net.addEventListener("transport", (ev) => {
   const t = ev.detail.transport;
   el.transportBadge.classList.remove("tel-webrtc", "tel-ws");
+  el.padSurface.classList.remove("is-webrtc", "is-ws");
   if (t === "webrtc") {
     el.transportBadge.textContent = "WebRTC <10ms";
     el.transportBadge.classList.add("tel-webrtc");
+    el.padSurface.classList.add("is-webrtc");
   } else if (t === "websocket") {
     el.transportBadge.textContent = "WS Fallback";
     el.transportBadge.classList.add("tel-ws");
+    el.padSurface.classList.add("is-ws");
   } else {
     el.transportBadge.textContent = "Offline";
   }

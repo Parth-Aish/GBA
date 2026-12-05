@@ -111,7 +111,7 @@ body {
   color: #fb7185;
 }
 
-/* DualSense Landscape Surface */
+/* DualSense Landscape Surface with subtle lightbar accents */
 .pad-surface {
   width: 100%;
   height: 100%;
@@ -119,6 +119,15 @@ body {
   flex-direction: column;
   padding: max(8px, env(safe-area-inset-top)) max(14px, env(safe-area-inset-right)) max(10px, env(safe-area-inset-bottom)) max(14px, env(safe-area-inset-left));
   gap: 8px;
+  box-shadow: inset 0 2px 18px rgba(56, 189, 248, 0.22);
+}
+
+.pad-surface.is-webrtc {
+  box-shadow: inset 0 2px 24px rgba(52, 211, 153, 0.25);
+}
+
+.pad-surface.is-ws {
+  box-shadow: inset 0 2px 22px rgba(251, 191, 36, 0.2);
 }
 
 .shoulder-row {
