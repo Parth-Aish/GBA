@@ -184,8 +184,8 @@ export function getGameCoverUrl(item) {
 
   let url;
   if (item.kind === "add") url = buildAddRomArt();
-  else if (key === "__hb_neon_breaker__") url = buildNeonBreakerArt();
-  else if (key === "__hb_star_runner__") url = buildStarRunnerArt();
+  else if (key === "__hb_neon_breaker__") url = "/static/homebrew/covers/neon_breaker.jpg";
+  else if (key === "__hb_star_runner__") url = "/static/homebrew/covers/star_runner.jpg";
   else if (key === "__hb_pad_tester__") url = buildPadTesterArt();
   else url = buildProceduralRomArt(item);
 
