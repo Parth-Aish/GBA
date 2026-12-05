@@ -289,31 +289,45 @@ document.addEventListener(
 // 4. FULLSCREEN LANDSCAPE LOCK & CHUNKED ROM BEAMER
 // ============================================================================
 
+function isPadFullscreen() {
+  return Boolean(document.fullscreenElement || document.webkitFullscreenElement);
+}
+
 function updatePadFullscreenLabel() {
   if (!el.fullscreenBtn) return;
-  el.fullscreenBtn.textContent = document.fullscreenElement ? "Exit Pad" : "Pad Full";
+  el.fullscreenBtn.textContent = isPadFullscreen() ? "Exit Pad" : "Pad Full";
 }
 
 document.addEventListener("fullscreenchange", updatePadFullscreenLabel);
+document.addEventListener("webkitfullscreenchange", updatePadFullscreenLabel);
 
-el.fullscreenBtn.addEventListener("click", async () => {
+el.fullscreenBtn?.addEventListener("click", async () => {
   try {
-    if (!document.fullscreenElement) {
-      await document.documentElement.requestFullscreen();
-      if (screen.orientation?.lock) {
-        await screen.orientation.lock("landscape").catch(() => {});
-      }
+    if (!isPadFullscreen()) {
+      const root = document.documentElement;
+      const req = root.requestFullscreen?.bind(root) || root.webkitRequestFullscreen?.bind(root);
+      if (req) await req();
+      screen.orientation?.lock?.("landscape")?.catch(() => {});
     } else {
-      await document.exitFullscreen();
+      const exit = document.exitFullscreen?.bind(document) || document.webkitExitFullscreen?.bind(document);
+      if (exit) await exit();
     }
-    updatePadFullscreenLabel();
-  } catch {}
+  } catch { }
+  updatePadFullscreenLabel();
 });
 
-el.consoleFullscreenBtn?.addEventListener("click", () => {
+let lastTvFullscreenSentTs = 0;
+function triggerConsoleFullscreen(ev) {
+  if (ev) ev.preventDefault();
+  const now = performance.now();
+  if (now - lastTvFullscreenSentTs < 320) return;
+  lastTvFullscreenSentTs = now;
   vibrateTap();
   net.sendControl("fullscreen");
-});
+}
+
+el.consoleFullscreenBtn?.addEventListener("pointerup", triggerConsoleFullscreen);
+el.consoleFullscreenBtn?.addEventListener("click", triggerConsoleFullscreen);
 
 el.beamBtn.addEventListener("click", () => {
   el.romInput.click();

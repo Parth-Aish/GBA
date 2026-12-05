@@ -617,8 +617,16 @@ function updateSfxUI() {
   if (el.ccSubSfx) el.ccSubSfx.textContent = label;
 }
 
+let pendingRemoteFullscreen = null; // "enter" | "exit" | null
+let pendingRemoteFullscreenExpiresAt = 0;
+
 function isConsoleFullscreen() {
-  return Boolean(document.fullscreenElement || document.webkitFullscreenElement);
+  return Boolean(
+    document.fullscreenElement ||
+      document.webkitFullscreenElement ||
+      document.mozFullScreenElement ||
+      document.msFullscreenElement
+  );
 }
 
 function updateFullscreenUI() {
@@ -635,36 +643,73 @@ function updateFullscreenUI() {
   }
 }
 
-async function toggleConsoleFullscreen(fromRemote = false) {
+async function applyFullscreenTarget(targetEnter, fromRemote = false) {
+  pendingRemoteFullscreen = null;
+  pendingRemoteFullscreenExpiresAt = 0;
   try {
-    if (!isConsoleFullscreen()) {
+    if (targetEnter && !isConsoleFullscreen()) {
       const root = document.documentElement;
-      const req = root.requestFullscreen?.bind(root) || root.webkitRequestFullscreen?.bind(root);
+      const req =
+        root.requestFullscreen?.bind(root) ||
+        root.webkitRequestFullscreen?.bind(root) ||
+        root.mozRequestFullScreen?.bind(root) ||
+        root.msRequestFullscreen?.bind(root);
       if (!req) {
         showToast("Fullscreen API not supported in this browser", false);
         return false;
       }
       await req();
       sfx.playSelect();
-    } else {
-      const exit = document.exitFullscreen?.bind(document) || document.webkitExitFullscreen?.bind(document);
+    } else if (!targetEnter && isConsoleFullscreen()) {
+      const exit =
+        document.exitFullscreen?.bind(document) ||
+        document.webkitExitFullscreen?.bind(document) ||
+        document.mozCancelFullScreen?.bind(document) ||
+        document.msExitFullscreen?.bind(document);
       if (exit) await exit();
       sfx.playBack();
     }
     updateFullscreenUI();
     return true;
   } catch {
-    if (fromRemote) {
-      showToast("Tap console screen once to allow fullscreen", false);
+    const needsGesture = fromRemote || !(navigator.userActivation && navigator.userActivation.isActive);
+    if (needsGesture) {
+      pendingRemoteFullscreen = targetEnter ? "enter" : "exit";
+      pendingRemoteFullscreenExpiresAt = performance.now() + 15000;
+      showToast(
+        targetEnter
+          ? "Click anywhere or press F on console to enter fullscreen"
+          : "Click anywhere or press F on console to exit fullscreen",
+        false
+      );
     } else {
       showToast("Unable to toggle fullscreen right now", false);
     }
+    updateFullscreenUI();
     return false;
   }
 }
 
+async function toggleConsoleFullscreen(fromRemote = false) {
+  return applyFullscreenTarget(!isConsoleFullscreen(), fromRemote);
+}
+
+function consumePendingFullscreenIfReady() {
+  if (!pendingRemoteFullscreen) return false;
+  if (performance.now() > pendingRemoteFullscreenExpiresAt) {
+    pendingRemoteFullscreen = null;
+    pendingRemoteFullscreenExpiresAt = 0;
+    return false;
+  }
+  const targetEnter = pendingRemoteFullscreen === "enter";
+  applyFullscreenTarget(targetEnter, false);
+  return true;
+}
+
 document.addEventListener("fullscreenchange", updateFullscreenUI);
 document.addEventListener("webkitfullscreenchange", updateFullscreenUI);
+document.addEventListener("fullscreenerror", updateFullscreenUI);
+document.addEventListener("webkitfullscreenerror", updateFullscreenUI);
 
 async function wakeConsole(playStartupChime = true) {
   if (state.booted) return;
@@ -1229,6 +1274,20 @@ window.addEventListener("keydown", (ev) => {
     return;
   }
 
+  if (pendingRemoteFullscreen) {
+    const targetingFullscreen =
+      state.screen === "home" &&
+      state.homeZone === "topbar" &&
+      getTopbarButtons()[state.topbarIdx] === el.fullscreenBtn;
+    const targetingCcFullscreen =
+      state.screen === "menu" && el.ccCards[state.ccIndex]?.dataset.action === "fullscreen";
+    const consumed = consumePendingFullscreenIfReady();
+    if (consumed && (ev.code === "Enter" || ev.code === "Space") && (targetingFullscreen || targetingCcFullscreen)) {
+      ev.preventDefault();
+      return;
+    }
+  }
+
   if (state.screen !== "playing" && (ev.code === "Enter" || ev.code === "Space")) {
     ev.preventDefault();
     if (state.screen === "home") activateSelectedTile();
@@ -1273,8 +1332,11 @@ window.addEventListener("touchstart", () => {
   wakeConsole();
 }, { passive: true });
 
-window.addEventListener("click", () => {
+window.addEventListener("click", (ev) => {
   wakeConsole();
+  if (!ev.target?.closest?.("#fullscreen-btn, .cc-card[data-action='fullscreen']")) {
+    consumePendingFullscreenIfReady();
+  }
 });
 
 function pollGamepad() {
