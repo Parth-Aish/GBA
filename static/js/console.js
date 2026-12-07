@@ -352,12 +352,28 @@ class EmulatorAdapter {
     if (!this.mod) return;
     this.releaseAllKeys();
     this.mod.pauseGame();
+    try {
+      this.mod.pauseAudio?.();
+      const ac = this.mod.SDL2?.audioContext;
+      if (ac && ac.state === "running") {
+        ac.suspend().catch(() => {});
+      }
+    } catch { }
   }
 
   resume() {
     if (!this.mod) return;
-    this.unlockAudio();
+    if (!state.muted) {
+      this.unlockAudio();
+    }
     this.mod.resumeGame();
+  }
+
+  setFrameSkip(skip) {
+    if (!this.mod || !this.ready) return;
+    try {
+      this.mod.setCoreSettings({ frameSkip: skip ? 1 : 0 });
+    } catch { }
   }
 
   setSpeed(multiplier) {
@@ -436,6 +452,7 @@ const el = {
   particlesCanvas: document.getElementById("ps5-particles"),
   sysTabs: Array.from(document.querySelectorAll(".sys-tab")),
   vaultBtn: document.getElementById("vault-btn"),
+  tvLiteBtn: document.getElementById("tv-lite-btn"),
   sfxBtn: document.getElementById("sfx-btn"),
   fullscreenBtn: document.getElementById("fullscreen-btn"),
   coreBadge: document.getElementById("core-badge"),
@@ -480,6 +497,8 @@ const el = {
   ccSubSfx: document.getElementById("cc-sub-sfx"),
   ccIconFullscreen: document.getElementById("cc-icon-fullscreen"),
   ccSubFullscreen: document.getElementById("cc-sub-fullscreen"),
+  ccIconTvLite: document.getElementById("cc-icon-tvlite"),
+  ccSubTvLite: document.getElementById("cc-sub-tvlite"),
   ccIconVault: document.getElementById("cc-icon-vault"),
   ccSubVault: document.getElementById("cc-sub-vault"),
   ccCards: Array.from(document.querySelectorAll("#cc-actions .cc-card")),
@@ -507,6 +526,8 @@ const el = {
 };
 
 const SFX_STORAGE_KEY = "gba_console_sfx";
+const TV_LITE_STORAGE_KEY = "gba_console_tv_lite";
+const IS_FIRE_TV_BROWSER = /\b(Silk|AFT[A-Z0-9]*|FireTV)\b/i.test(navigator.userAgent || "");
 
 function readStoredSfxEnabled() {
   try {
@@ -514,6 +535,15 @@ function readStoredSfxEnabled() {
   } catch {
     return true;
   }
+}
+
+function readStoredTvLiteEnabled() {
+  try {
+    const val = localStorage.getItem(TV_LITE_STORAGE_KEY);
+    if (val === "1") return true;
+    if (val === "0") return false;
+  } catch { }
+  return IS_FIRE_TV_BROWSER;
 }
 
 const FILTER_MODES = ["Pixel Crisp", "Subtle LCD Grid", "CRT Scanlines"];
@@ -540,6 +570,10 @@ const state = {
   fpsModeIdx: 0, // 0: Detailed (FPS + ms + GPU), 1: Compact (FPS), 2: Hidden
   muted: false,
   sfxOn: readStoredSfxEnabled(),
+  tvLite: readStoredTvLiteEnabled(),
+  tvFrameSkip: 0,
+  lastFrameSkipChangeTs: 0,
+  wasPlayingBeforeHide: false,
   keyboardMask: 0,
   phoneMask: 0,
   gamepadMask: 0,
@@ -585,7 +619,7 @@ resizeParticlesCanvas();
 window.addEventListener("resize", resizeParticlesCanvas);
 
 function renderParticles() {
-  if (!pCtx || state.screen === "playing") return;
+  if (!pCtx || state.screen === "playing" || state.tvLite) return;
   const w = el.particlesCanvas.width;
   const h = el.particlesCanvas.height;
   pCtx.clearRect(0, 0, w, h);
@@ -607,14 +641,75 @@ function renderParticles() {
 }
 
 function updateSfxUI() {
-  const label = state.sfxOn ? "SFX: ON" : "SFX: OFF";
+  const effectiveOn = state.sfxOn && !state.tvLite;
+  const label = state.tvLite ? "SFX: OFF (TV)" : state.sfxOn ? "SFX: ON" : "SFX: OFF";
   if (el.sfxBtn) {
     el.sfxBtn.textContent = label;
-    el.sfxBtn.classList.toggle("is-active-pill", state.sfxOn);
-    el.sfxBtn.setAttribute("aria-pressed", String(state.sfxOn));
+    el.sfxBtn.classList.toggle("is-active-pill", effectiveOn);
+    el.sfxBtn.setAttribute("aria-pressed", String(effectiveOn));
   }
-  if (el.ccIconSfx) el.ccIconSfx.textContent = state.sfxOn ? "🎵" : "🔇";
+  if (el.ccIconSfx) el.ccIconSfx.textContent = effectiveOn ? "🎵" : "🔇";
   if (el.ccSubSfx) el.ccSubSfx.textContent = label;
+}
+
+function suspendAllAudioContexts() {
+  try {
+    sfx.stopAmbience();
+    if (sfx.ctx && sfx.ctx.state === "running") {
+      sfx.ctx.suspend().catch(() => {});
+    }
+  } catch { }
+  try {
+    emu.mod?.pauseAudio?.();
+    const ac = emu.mod?.SDL2?.audioContext;
+    if (ac && ac.state === "running") {
+      ac.suspend().catch(() => {});
+    }
+  } catch { }
+}
+
+function applyTvLiteMode() {
+  document.body.classList.toggle("tv-lite", state.tvLite);
+  const label = state.tvLite ? "📺 TV Lite: ON" : "📺 TV Lite: OFF";
+  if (el.tvLiteBtn) {
+    el.tvLiteBtn.textContent = label;
+    el.tvLiteBtn.classList.toggle("is-active-pill", state.tvLite);
+    el.tvLiteBtn.setAttribute("aria-pressed", String(state.tvLite));
+  }
+  if (el.ccIconTvLite) el.ccIconTvLite.textContent = "📺";
+  if (el.ccSubTvLite) el.ccSubTvLite.textContent = state.tvLite ? "On" : "Off";
+
+  if (state.tvLite) {
+    sfx.setSfxEnabled(false);
+    sfx.stopAmbience();
+    if (sfx.ctx && sfx.ctx.state === "running") {
+      sfx.ctx.suspend().catch(() => {});
+    }
+    if (pCtx && el.particlesCanvas) {
+      pCtx.clearRect(0, 0, el.particlesCanvas.width, el.particlesCanvas.height);
+    }
+  } else {
+    state.tvFrameSkip = 0;
+    emu.setFrameSkip(0);
+    sfx.setSfxEnabled(state.sfxOn);
+    if (state.sfxOn && !state.muted && sfx.ctx && sfx.ctx.state === "suspended") {
+      sfx.ctx.resume().catch(() => {});
+    }
+  }
+  updateSfxUI();
+}
+
+async function toggleTvLiteMode() {
+  state.tvLite = !state.tvLite;
+  try {
+    localStorage.setItem(TV_LITE_STORAGE_KEY, state.tvLite ? "1" : "0");
+  } catch { }
+  applyTvLiteMode();
+  if (!state.tvLite && state.sfxOn) {
+    await wakeConsole(false);
+    sfx.playSelect();
+  }
+  showToast(state.tvLite ? "TV Lite Mode enabled (Silk / Low-Power)" : "TV Lite Mode disabled", false);
 }
 
 let pendingRemoteFullscreen = null; // "enter" | "exit" | null
@@ -713,6 +808,15 @@ document.addEventListener("webkitfullscreenerror", updateFullscreenUI);
 
 async function wakeConsole(playStartupChime = true) {
   if (state.booted) return;
+  if (state.tvLite) {
+    sfx.setSfxEnabled(false);
+    if (state.screen === "playing" && !state.muted) {
+      await emu.unlockAudio();
+    }
+    state.booted = true;
+    updateSfxUI();
+    return;
+  }
   sfx.setSfxEnabled(state.sfxOn);
   const ok = await sfx.unlock();
   await emu.unlockAudio();
@@ -726,6 +830,11 @@ async function wakeConsole(playStartupChime = true) {
 }
 
 async function toggleSfx() {
+  if (state.tvLite) {
+    updateSfxUI();
+    showToast("Turn off TV Lite Mode to enable UI SFX", false);
+    return;
+  }
   state.sfxOn = !state.sfxOn;
   try {
     localStorage.setItem(SFX_STORAGE_KEY, state.sfxOn ? "1" : "0");
@@ -741,6 +850,7 @@ async function toggleSfx() {
   }
 }
 
+el.tvLiteBtn?.addEventListener("click", toggleTvLiteMode);
 el.sfxBtn?.addEventListener("click", toggleSfx);
 el.fullscreenBtn?.addEventListener("click", () => toggleConsoleFullscreen(false));
 
@@ -1022,6 +1132,8 @@ async function launchRom(romRecord) {
     state.activeRom = romRecord;
     state.sessionStartTs = performance.now();
     state.screen = "playing";
+    state.tvFrameSkip = 0;
+    emu.setFrameSkip(0);
     state.fpsFrames = 0;
     state.fpsLastTs = performance.now();
 
@@ -1188,6 +1300,10 @@ async function executeControlAction(action) {
       await toggleConsoleFullscreen(false);
       updateControlCenterUI();
       break;
+    case "tvlite":
+      await toggleTvLiteMode();
+      updateControlCenterUI();
+      break;
     case "vault":
       openVaultUi();
       break;
@@ -1197,8 +1313,10 @@ async function executeControlAction(action) {
       }
       await syncActiveVaultSave();
       await emu.quitToHome();
+      state.tvFrameSkip = 0;
+      emu.setFrameSkip(0);
       sfx.playMenuClose();
-      sfx.startAmbience();
+      if (!state.tvLite && state.sfxOn) sfx.startAmbience();
       state.speed = 1;
       state.rewinding = false;
       state.activeRom = null;
@@ -1367,7 +1485,7 @@ function pollGamepad() {
 const TAB_ORDER = ["all", "homebrew", "user"];
 
 function getTopbarButtons() {
-  return [...el.sysTabs, el.vaultBtn, el.sfxBtn, el.fullscreenBtn].filter(Boolean);
+  return [...el.sysTabs, el.vaultBtn, el.tvLiteBtn, el.sfxBtn, el.fullscreenBtn].filter(Boolean);
 }
 
 function getHeroButtons() {
@@ -1621,17 +1739,60 @@ let tickRafId = 0;
 
 function updateFpsHud(now) {
   if (state.screen !== "playing") return;
+  if (el.canvas && (el.canvas.width !== 240 || el.canvas.height !== 160)) {
+    el.canvas.width = 240;
+    el.canvas.height = 160;
+  }
+  if (state.tvLite && state.speed === 1) {
+    if (state.emaFrameMs > 20 && state.tvFrameSkip === 0 && now - state.lastFrameSkipChangeTs >= 1000) {
+      state.tvFrameSkip = 1;
+      state.lastFrameSkipChangeTs = now;
+      emu.setFrameSkip(1);
+    } else if (state.emaFrameMs < 17.5 && state.tvFrameSkip === 1 && now - state.lastFrameSkipChangeTs >= 1500) {
+      state.tvFrameSkip = 0;
+      state.lastFrameSkipChangeTs = now;
+      emu.setFrameSkip(0);
+    }
+  } else if (!state.tvLite && state.tvFrameSkip !== 0) {
+    state.tvFrameSkip = 0;
+    emu.setFrameSkip(0);
+  }
   if (now - state.fpsLastTs < 500) return;
   const elapsedSec = (now - state.fpsLastTs) / 1000;
   const fps = Math.round(state.fpsFrames / Math.max(0.1, elapsedSec));
   if (state.fpsModeIdx === 0) {
-    el.hudFps.textContent = `${fps} FPS · ${state.emaFrameMs.toFixed(1)}ms`;
+    const skipLabel = state.tvFrameSkip ? " · Skip1" : "";
+    el.hudFps.textContent = `${fps} FPS · ${state.emaFrameMs.toFixed(1)}ms${skipLabel}`;
   } else if (state.fpsModeIdx === 1) {
     el.hudFps.textContent = `${fps} FPS`;
   }
   state.fpsFrames = 0;
   state.fpsLastTs = now;
 }
+
+document.addEventListener("visibilitychange", () => {
+  if (document.hidden) {
+    if (state.screen === "playing") {
+      state.wasPlayingBeforeHide = true;
+      emu.pause();
+    }
+    suspendAllAudioContexts();
+  } else if (state.wasPlayingBeforeHide && state.screen === "playing") {
+    state.wasPlayingBeforeHide = false;
+    emu.resume();
+    if (state.muted) emu.setMuted(true);
+  } else if (!state.tvLite && state.sfxOn && !state.muted && state.booted) {
+    if (sfx.ctx && sfx.ctx.state === "suspended") {
+      sfx.ctx.resume().catch(() => {});
+    }
+    if (state.screen === "home") sfx.startAmbience();
+  }
+});
+
+window.addEventListener("pagehide", () => {
+  if (state.screen === "playing") emu.pause();
+  suspendAllAudioContexts();
+});
 
 function ensureTickLoop() {
   if (!tickRafId && (state.screen !== "playing" || hasGamepad)) {
@@ -1863,8 +2024,7 @@ function openVaultUi() {
 async function syncVaultGames() {
   if (!vault.isUnlocked()) {
     state.vaultGames = [];
-    sfx.setSfxEnabled(state.sfxOn);
-  updateSfxUI();
+    applyTvLiteMode();
   updateFullscreenUI();
   updateVaultBadge();
     await renderDashboard();
@@ -1881,8 +2041,7 @@ async function syncVaultGames() {
         await db.putRom(existing);
       }
     }
-    sfx.setSfxEnabled(state.sfxOn);
-  updateSfxUI();
+    applyTvLiteMode();
   updateFullscreenUI();
   updateVaultBadge();
     await renderDashboard();
@@ -1917,8 +2076,7 @@ async function submitVaultPin() {
   try {
     await vault.unlockWithPin(pin);
     closeVaultModals();
-    sfx.setSfxEnabled(state.sfxOn);
-  updateSfxUI();
+    applyTvLiteMode();
   updateFullscreenUI();
   updateVaultBadge();
     await syncVaultGames();
@@ -1965,8 +2123,7 @@ el.vaultLockBtn?.addEventListener("click", async () => {
   vault.lock();
   state.vaultGames = [];
   closeVaultModals();
-  sfx.setSfxEnabled(state.sfxOn);
-  updateSfxUI();
+  applyTvLiteMode();
   updateFullscreenUI();
   updateVaultBadge();
   await renderDashboard();
@@ -2062,8 +2219,7 @@ el.vaultUploadBtn?.addEventListener("click", async () => {
     el.coreBadge.textContent = "mGBA Error";
     showToast(`Emulator init failed: ${err?.message || "Check console"}`, false);
   }
-  sfx.setSfxEnabled(state.sfxOn);
-  updateSfxUI();
+  applyTvLiteMode();
   updateFullscreenUI();
   updateVaultBadge();
   await refreshLibrary();

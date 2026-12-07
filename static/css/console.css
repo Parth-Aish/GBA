@@ -1005,3 +1005,151 @@ body.is-playing #dashboard {
     transform: translateX(0);
   }
 }
+
+/* ============================================================================
+   FIRE TV / AMAZON SILK / LOW-POWER TV LITE MODE (body.tv-lite)
+   ============================================================================ */
+
+body.tv-lite {
+  width: 100dvw;
+  height: 100dvh;
+  max-width: 100dvw;
+  max-height: 100dvh;
+  overflow: hidden;
+  background: #070a12;
+}
+
+body.tv-lite #ambient-bg {
+  inset: 0;
+  background: #070a12 !important;
+  transition: none !important;
+  animation: none !important;
+}
+
+body.tv-lite #ps5-particles,
+body.tv-lite .ambient-vignette {
+  display: none !important;
+}
+
+body.tv-lite *,
+body.tv-lite *::before,
+body.tv-lite *::after {
+  backdrop-filter: none !important;
+  -webkit-backdrop-filter: none !important;
+  transition: none !important;
+  animation: none !important;
+}
+
+body.tv-lite .sys-bar {
+  padding: max(3.5dvh, env(safe-area-inset-top, 0px)) max(3.5dvw, env(safe-area-inset-right, 0px)) 10px max(3.5dvw, env(safe-area-inset-left, 0px));
+}
+
+body.tv-lite .dashboard {
+  height: 100dvh;
+  max-width: 100dvw;
+  padding: max(12dvh, 78px) max(3.5dvw, env(safe-area-inset-right, 0px)) max(3.5dvh, env(safe-area-inset-bottom, 0px)) max(3.5dvw, env(safe-area-inset-left, 0px));
+}
+
+body.tv-lite .pairing-badge {
+  right: max(3.5dvw, env(safe-area-inset-right, 0px));
+  bottom: max(3.5dvh, env(safe-area-inset-bottom, 0px));
+  padding: 12px 14px;
+  max-width: min(320px, 38dvw);
+}
+
+body.tv-lite .pairing-qr-wrap canvas {
+  width: 96px;
+  height: 96px;
+}
+
+body.tv-lite .pairing-code {
+  font-size: 1.65rem;
+}
+
+body.tv-lite .game-stage {
+  width: 100dvw;
+  height: 100dvh;
+  padding: max(3.5dvh, env(safe-area-inset-top, 0px)) max(3.5dvw, env(safe-area-inset-right, 0px)) max(3.5dvh, env(safe-area-inset-bottom, 0px)) max(3.5dvw, env(safe-area-inset-left, 0px));
+}
+
+body.tv-lite .screen-frame {
+  width: min(93dvw, calc(93dvh * 1.5));
+  height: min(93dvh, calc(93dvw / 1.5));
+  max-width: 100%;
+  max-height: 100%;
+}
+
+body.tv-lite .stage-hud {
+  top: max(4dvh, env(safe-area-inset-top, 0px));
+}
+
+body.tv-lite .control-center {
+  padding: max(3.5dvh, env(safe-area-inset-top, 0px)) max(3.5dvw, env(safe-area-inset-right, 0px)) max(3.5dvh, env(safe-area-inset-bottom, 0px)) max(3.5dvw, env(safe-area-inset-left, 0px));
+}
+
+body.tv-lite .cc-dock {
+  max-height: 88dvh;
+  overflow-y: auto;
+}
+
+body.tv-lite .modal-overlay {
+  padding: max(3.5dvh, env(safe-area-inset-top, 0px)) max(3.5dvw, env(safe-area-inset-right, 0px)) max(3.5dvh, env(safe-area-inset-bottom, 0px)) max(3.5dvw, env(safe-area-inset-left, 0px));
+}
+
+body.tv-lite .modal-card {
+  max-height: 88dvh;
+  overflow-y: auto;
+}
+
+body.tv-lite .toast-stack {
+  top: max(10dvh, 64px);
+  right: max(3.5dvw, env(safe-area-inset-right, 0px));
+}
+
+body.tv-lite .sys-tabs,
+body.tv-lite .pill,
+body.tv-lite .pairing-badge,
+body.tv-lite .game-tile,
+body.tv-lite .tile-badge,
+body.tv-lite .btn-ghost,
+body.tv-lite .hero-state-card,
+body.tv-lite .hud-chip,
+body.tv-lite .cc-backdrop,
+body.tv-lite .cc-dock,
+body.tv-lite .cc-card,
+body.tv-lite .modal-overlay,
+body.tv-lite .modal-card,
+body.tv-lite .toast,
+body.tv-lite .dashboard.drag-over::after {
+  background: rgba(15, 18, 26, 0.94);
+  box-shadow: none !important;
+}
+
+body.tv-lite .tile-icon-box {
+  filter: none !important;
+}
+
+body.tv-lite .game-carousel {
+  will-change: auto;
+}
+
+body.tv-lite .game-tile {
+  background: rgba(15, 18, 26, 0.94);
+}
+
+body.tv-lite .game-tile.is-active {
+  box-shadow: 0 0 0 2px #38bdf8 !important;
+}
+
+body.tv-lite #gba-canvas,
+body.tv-lite .btn-primary,
+body.tv-lite .toast-dot {
+  box-shadow: none !important;
+}
+
+body.tv-lite .is-controller-focused {
+  box-shadow: none !important;
+  outline: 3px solid #38bdf8 !important;
+  outline-offset: 2px;
+  transform: none !important;
+}
