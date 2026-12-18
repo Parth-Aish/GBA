@@ -53,13 +53,17 @@ class SecurityHeadersMiddleware:
             await self.app(scope, receive, send)
             return
 
+        path = scope.get("path", "")
+        is_cross_origin_entry = path in {"/", "/health"}
+        corp_val = b"cross-origin" if is_cross_origin_entry else b"same-origin"
+
         async def send_with_headers(message: Message) -> None:
             if message["type"] == "http.response.start":
                 headers = list(message.get("headers", []))
                 extra = [
                     (b"cross-origin-opener-policy", b"same-origin"),
                     (b"cross-origin-embedder-policy", b"require-corp"),
-                    (b"cross-origin-resource-policy", b"same-origin"),
+                    (b"cross-origin-resource-policy", corp_val),
                 ]
                 existing_names = {k.lower() for k, _ in headers}
                 for key, val in extra:
