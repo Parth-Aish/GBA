@@ -452,6 +452,7 @@ const el = {
   particlesCanvas: document.getElementById("ps5-particles"),
   sysTabs: Array.from(document.querySelectorAll(".sys-tab")),
   vaultBtn: document.getElementById("vault-btn"),
+  pairPhoneBtn: document.getElementById("pair-phone-btn"),
   tvLiteBtn: document.getElementById("tv-lite-btn"),
   sfxBtn: document.getElementById("sfx-btn"),
   fullscreenBtn: document.getElementById("fullscreen-btn"),
@@ -481,6 +482,7 @@ const el = {
   hudFps: document.getElementById("hud-fps"),
   hudSpeed: document.getElementById("hud-speed"),
   hudTransport: document.getElementById("hud-transport"),
+  hudScaleBtn: document.getElementById("hud-scale-btn"),
   hudMenuBtn: document.getElementById("hud-menu-btn"),
   controlCenter: document.getElementById("control-center"),
   ccGameName: document.getElementById("cc-game-name"),
@@ -490,6 +492,7 @@ const el = {
   ccSubLoad: document.getElementById("cc-sub-load"),
   ccSubRewind: document.getElementById("cc-sub-rewind"),
   ccSubSpeed: document.getElementById("cc-sub-speed"),
+  ccSubScale: document.getElementById("cc-sub-scale"),
   ccSubFilter: document.getElementById("cc-sub-filter"),
   ccSubFps: document.getElementById("cc-sub-fps"),
   ccSubMute: document.getElementById("cc-sub-mute"),
@@ -569,6 +572,8 @@ const state = {
   filterIdx: 0,
   fpsModeIdx: 0, // 0: Detailed (FPS + ms + GPU), 1: Compact (FPS), 2: Hidden
   muted: false,
+  fillMode: false,
+  pairPanelVisible: true,
   sfxOn: readStoredSfxEnabled(),
   tvLite: readStoredTvLiteEnabled(),
   tvFrameSkip: 0,
@@ -596,59 +601,54 @@ const emu = new EmulatorAdapter(el.canvas, () => {
 });
 
 // ============================================================================
-// 4. PS5 STARDUST PARTICLES & BOOT SPLASH
+// 4. LIGHTWEIGHT CONSOLE SHELL HELPERS (ZERO IDLE GPU PARTICLE BLOAT)
 // ============================================================================
 
-const pCtx = el.particlesCanvas?.getContext("2d");
-const particles = Array.from({ length: 42 }, (_, i) => ({
-  x: Math.random(),
-  y: Math.random(),
-  r: 0.8 + Math.random() * 2.1,
-  vx: (Math.random() - 0.5) * 0.00018,
-  vy: -0.00008 - Math.random() * 0.00022,
-  alpha: 0.15 + Math.random() * 0.45,
-  gold: i % 3 === 0,
-}));
-
-function resizeParticlesCanvas() {
-  if (!el.particlesCanvas) return;
-  el.particlesCanvas.width = window.innerWidth;
-  el.particlesCanvas.height = window.innerHeight;
-}
-resizeParticlesCanvas();
-window.addEventListener("resize", resizeParticlesCanvas);
+const pCtx = null;
 
 function renderParticles() {
-  if (!pCtx || state.screen === "playing" || state.tvLite) return;
-  const w = el.particlesCanvas.width;
-  const h = el.particlesCanvas.height;
-  pCtx.clearRect(0, 0, w, h);
+  // Removed background particle animation to preserve GPU budget on Fire TV Stick
+}
 
-  for (const p of particles) {
-    p.x += p.vx;
-    p.y += p.vy;
-    if (p.y < -0.02) p.y = 1.02;
-    if (p.x < -0.02) p.x = 1.02;
-    if (p.x > 1.02) p.x = -0.02;
-
-    pCtx.beginPath();
-    pCtx.arc(p.x * w, p.y * h, p.r, 0, Math.PI * 2);
-    pCtx.fillStyle = p.gold
-      ? `rgba(251, 191, 36, ${p.alpha})`
-      : `rgba(125, 211, 252, ${p.alpha})`;
-    pCtx.fill();
+function setPairPanelVisible(visible) {
+  state.pairPanelVisible = Boolean(visible);
+  if (el.pairingBadge) {
+    el.pairingBadge.classList.toggle("hidden", !state.pairPanelVisible);
+  }
+  if (el.pairPhoneBtn) {
+    el.pairPhoneBtn.classList.toggle("is-active-pill", state.pairPanelVisible);
+    el.pairPhoneBtn.setAttribute("aria-pressed", String(state.pairPanelVisible));
   }
 }
 
+function updateScaleModeUI() {
+  const label = state.fillMode ? "FULL SAFE" : "FIT 3:2";
+  if (el.gameStage) el.gameStage.classList.toggle("is-fill-mode", state.fillMode);
+  if (el.hudScaleBtn) el.hudScaleBtn.textContent = label;
+  if (el.ccSubScale) el.ccSubScale.textContent = label;
+}
+
+el.pairPhoneBtn?.addEventListener("click", () => {
+  wakeConsole(false);
+  sfx.playMove(0);
+  setPairPanelVisible(!state.pairPanelVisible);
+});
+
+el.hudScaleBtn?.addEventListener("click", () => {
+  state.fillMode = !state.fillMode;
+  sfx.playMove(1);
+  updateScaleModeUI();
+});
+
 function updateSfxUI() {
   const effectiveOn = state.sfxOn && !state.tvLite;
-  const label = state.tvLite ? "SFX: OFF (TV)" : state.sfxOn ? "SFX: ON" : "SFX: OFF";
+  const label = state.tvLite ? "SFX: TV" : state.sfxOn ? "SFX: ON" : "SFX: OFF";
   if (el.sfxBtn) {
     el.sfxBtn.textContent = label;
     el.sfxBtn.classList.toggle("is-active-pill", effectiveOn);
     el.sfxBtn.setAttribute("aria-pressed", String(effectiveOn));
   }
-  if (el.ccIconSfx) el.ccIconSfx.textContent = effectiveOn ? "🎵" : "🔇";
+  if (el.ccIconSfx) el.ccIconSfx.textContent = effectiveOn ? "ON" : "OFF";
   if (el.ccSubSfx) el.ccSubSfx.textContent = label;
 }
 
@@ -727,12 +727,12 @@ function isConsoleFullscreen() {
 function updateFullscreenUI() {
   const active = isConsoleFullscreen();
   if (el.fullscreenBtn) {
-    el.fullscreenBtn.textContent = active ? "⛶ Exit Fullscreen" : "⛶ Fullscreen";
+    el.fullscreenBtn.textContent = active ? "EXIT FULL" : "FULLSCREEN";
     el.fullscreenBtn.title = active ? "Exit Fullscreen (F)" : "Enter Fullscreen (F)";
     el.fullscreenBtn.classList.toggle("is-active-pill", active);
     el.fullscreenBtn.setAttribute("aria-pressed", String(active));
   }
-  if (el.ccIconFullscreen) el.ccIconFullscreen.textContent = active ? "🗗" : "⛶";
+  if (el.ccIconFullscreen) el.ccIconFullscreen.textContent = active ? "EXIT" : "FULL";
   if (el.ccSubFullscreen) {
     el.ccSubFullscreen.textContent = active ? "Exit Fullscreen" : "Enter Fullscreen";
   }
@@ -997,18 +997,23 @@ async function renderDashboard() {
     el.carousel.appendChild(tile);
   });
 
-  // Smoothly scroll carousel track to keep active tile comfortably framed
+  // Keep active tile centered inside overscan-safe carousel
   const activeTile = el.carousel.children[state.selectedIndex];
+  const wrapWidth = el.carousel.parentElement?.clientWidth || window.innerWidth;
   if (activeTile) {
-    const offset = Math.max(0, activeTile.offsetLeft - 140);
+    const maxScroll = Math.max(0, el.carousel.scrollWidth - wrapWidth + 8);
+    const desired = activeTile.offsetLeft - wrapWidth / 2 + activeTile.offsetWidth / 2;
+    const offset = Math.max(0, Math.min(maxScroll, desired));
     el.carousel.style.transform = `translateX(-${offset}px)`;
   }
 
   const active = items[state.selectedIndex];
   const hueA = active.hue ?? 205;
   const hueB = (hueA + 52) % 360;
-  el.ambientBg.style.setProperty("--hue-a", String(hueA));
-  el.ambientBg.style.setProperty("--hue-b", String(hueB));
+  if (el.ambientBg) {
+    el.ambientBg.style.setProperty("--hue-a", String(hueA));
+    el.ambientBg.style.setProperty("--hue-b", String(hueB));
+  }
 
   if (active.kind === "add") {
     el.heroTag.textContent = "BRING YOUR OWN ROM";
@@ -1219,6 +1224,7 @@ function updateControlCenterUI() {
   }
 
   el.ccSubMute.textContent = state.muted ? "Muted" : "Unmuted";
+  updateScaleModeUI();
   updateSfxUI();
   updateFullscreenUI();
   const unlocked = vault.isUnlocked();
@@ -1273,6 +1279,11 @@ async function executeControlAction(action) {
     case "speed":
       state.speed = state.speed === 1 ? 2 : state.speed === 2 ? 4 : 1;
       emu.setSpeed(state.speed);
+      sfx.playMove(1);
+      updateControlCenterUI();
+      break;
+    case "scale":
+      state.fillMode = !state.fillMode;
       sfx.playMove(1);
       updateControlCenterUI();
       break;
@@ -1382,7 +1393,35 @@ window.addEventListener("keydown", (ev) => {
     return;
   }
 
-  if (modalOpen || (ev.target && (ev.target.tagName === "INPUT" || ev.target.tagName === "TEXTAREA"))) {
+  const inTextField =
+    ev.target && (ev.target.tagName === "INPUT" || ev.target.tagName === "TEXTAREA");
+
+  if (inTextField) {
+    return;
+  }
+
+  if (modalOpen) {
+    if (ev.code === "Enter" || ev.code === "Space") {
+      ev.preventDefault();
+      if (!el.vaultPinModal.classList.contains("hidden")) {
+        const targets = getPinModalTargets();
+        targets[state.pinFocusIdx]?.click();
+      } else {
+        const targets = getVaultModalTargets();
+        targets[state.vaultModalIdx]?.click();
+      }
+      return;
+    }
+    if (ev.code === "Backspace") {
+      ev.preventDefault();
+      closeVaultModals();
+      return;
+    }
+    const modalBit = KEY_MAP[ev.code];
+    if (modalBit && (ev.code.startsWith("Arrow") || modalBit === GBA_KEY.A || modalBit === GBA_KEY.B)) {
+      ev.preventDefault();
+      state.keyboardMask |= modalBit;
+    }
     return;
   }
 
@@ -1408,12 +1447,33 @@ window.addEventListener("keydown", (ev) => {
 
   if (state.screen !== "playing" && (ev.code === "Enter" || ev.code === "Space")) {
     ev.preventDefault();
-    if (state.screen === "home") activateSelectedTile();
-    else if (state.screen === "menu") executeControlAction(el.ccCards[state.ccIndex]?.dataset.action);
+    if (state.screen === "home") {
+      if (state.homeZone === "topbar") {
+        getTopbarButtons()[state.topbarIdx]?.click();
+      } else if (state.homeZone === "hero") {
+        getHeroButtons()[state.heroBtnIdx]?.click();
+      } else {
+        activateSelectedTile();
+      }
+    } else if (state.screen === "menu") {
+      executeControlAction(el.ccCards[state.ccIndex]?.dataset.action);
+    }
     return;
   }
 
-  if (state.screen === "home" && (ev.code === "Delete" || ev.code === "Backspace")) {
+  if (ev.code === "Backspace") {
+    ev.preventDefault();
+    if (state.screen === "menu") {
+      resumeFromMenu();
+    } else if (state.screen === "home" && state.homeZone !== "carousel") {
+      state.homeZone = "carousel";
+      sfx.playBack();
+      applyControllerFocusRing();
+    }
+    return;
+  }
+
+  if (state.screen === "home" && ev.code === "Delete") {
     const active = getCarouselItems()[state.selectedIndex];
     if (active && active.kind === "rom") {
       sfx.playBack();
@@ -1485,7 +1545,7 @@ function pollGamepad() {
 const TAB_ORDER = ["all", "homebrew", "user"];
 
 function getTopbarButtons() {
-  return [...el.sysTabs, el.vaultBtn, el.tvLiteBtn, el.sfxBtn, el.fullscreenBtn].filter(Boolean);
+  return [...el.sysTabs, el.vaultBtn, el.pairPhoneBtn, el.sfxBtn, el.fullscreenBtn].filter(Boolean);
 }
 
 function getHeroButtons() {
@@ -1850,38 +1910,57 @@ function tick(now) {
 // 9. NETWORKING & FILE EVENTS
 // ============================================================================
 
+function isLoopbackHost() {
+  return /^(localhost|127\.0\.0\.1|::1|0\.0\.0\.0)$/i.test(window.location.hostname || "");
+}
+
+async function resolvePairingJoinUrl(code = "") {
+  const suffix = code ? `?room=${encodeURIComponent(code)}` : "";
+  const originJoinUrl = `${window.location.origin}/pad${suffix}`;
+  if (!isLoopbackHost()) {
+    return originJoinUrl;
+  }
+  try {
+    const res = await fetch(`/api/join-info${suffix}`);
+    if (res.ok) {
+      const data = await res.json();
+      if (data?.join_url) return data.join_url;
+    }
+  } catch { }
+  return originJoinUrl;
+}
+
+async function refreshPairingQrPreview(code = "") {
+  const joinUrl = await resolvePairingJoinUrl(code);
+  if (el.pairingUrl) el.pairingUrl.textContent = joinUrl;
+  if (el.pairingQr) {
+    renderQRToCanvas(el.pairingQr, joinUrl, { pixelSize: 164, margin: 4 });
+  }
+}
+
 net.addEventListener("room_created", async (ev) => {
   const code = ev.detail.code;
   el.pairingCode.textContent = code;
   el.netBadge.textContent = `Room ${code}`;
   el.netBadge.classList.remove("pill-muted");
-
-  let joinUrl = `${location.origin}/pad?room=${code}`;
-  try {
-    const res = await fetch(`/api/join-info?room=${encodeURIComponent(code)}`);
-    if (res.ok) {
-      const data = await res.json();
-      if (data?.join_url) joinUrl = data.join_url;
-    }
-  } catch { }
-
-  if (el.pairingUrl) el.pairingUrl.textContent = joinUrl;
-  renderQRToCanvas(el.pairingQr, joinUrl, { pixelSize: 156, margin: 4 });
+  await refreshPairingQrPreview(code);
 });
 
 net.addEventListener("peer_joined", () => {
   el.pairingBadge.classList.add("is-connected");
-  el.inputBadge.textContent = "Phone Connected";
+  setPairPanelVisible(false);
+  el.inputBadge.textContent = "PHONE";
   el.inputBadge.classList.add("pill-live");
-  showToast("DualSense Phone Controller Paired");
+  showToast("Phone Controller Paired");
 });
 
 net.addEventListener("peer_left", () => {
   state.phoneMask = 0;
   el.pairingBadge.classList.remove("is-connected");
-  el.inputBadge.textContent = "Keyboard";
+  setPairPanelVisible(true);
+  el.inputBadge.textContent = "KEY";
   el.inputBadge.classList.remove("pill-live");
-  el.hudTransport.textContent = "Local";
+  el.hudTransport.textContent = "LOCAL";
   showToast("Phone disconnected", false);
 });
 
@@ -1993,10 +2072,10 @@ let pendingVaultCoverDataUrl = "";
 function updateVaultBadge() {
   const unlocked = vault.isUnlocked();
   if (el.vaultBtn) {
-    el.vaultBtn.textContent = unlocked ? "🔓 Vault" : "🔒 Vault";
+    el.vaultBtn.textContent = unlocked ? "VAULT: OPEN" : "VAULT";
     el.vaultBtn.classList.toggle("pill-live", unlocked);
   }
-  if (el.ccIconVault) el.ccIconVault.textContent = unlocked ? "🔓" : "🔒";
+  if (el.ccIconVault) el.ccIconVault.textContent = unlocked ? "OPEN" : "LOCK";
   if (el.ccSubVault) el.ccSubVault.textContent = unlocked ? "Open Vault" : "Locked";
 }
 
@@ -2220,8 +2299,10 @@ el.vaultUploadBtn?.addEventListener("click", async () => {
     showToast(`Emulator init failed: ${err?.message || "Check console"}`, false);
   }
   applyTvLiteMode();
+  updateScaleModeUI();
   updateFullscreenUI();
   updateVaultBadge();
+  refreshPairingQrPreview("");
   await refreshLibrary();
   if (vault.isUnlocked()) {
     syncVaultGames();

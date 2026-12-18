@@ -3,100 +3,106 @@
 <head>
   <meta charset="utf-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-  <title>GBA Console OS · PS5 Edition</title>
+  <meta name="theme-color" content="#000000" />
+  <title>GBA CONSOLE // AEROSPACE WEB EMULATION</title>
   <link rel="icon" type="image/svg+xml" href="/static/icon.svg" />
   <link rel="stylesheet" href="/static/css/console.css" />
 </head>
 <body>
-  <!-- Dynamic crossfading ambient background + PS5 drifting particles -->
-  <div id="ambient-bg" class="ambient-bg" aria-hidden="true"></div>
-  <canvas id="ps5-particles" class="ps5-particles" aria-hidden="true"></canvas>
-  <div class="ambient-vignette" aria-hidden="true"></div>
-
-  <!-- Top System Bar -->
-  <header class="sys-bar">
-    <div class="sys-brand">
-      <nav class="sys-tabs" aria-label="Library Filter">
-        <button class="sys-tab is-active" data-tab="all" type="button">Games</button>
-        <button class="sys-tab" data-tab="homebrew" type="button">Free Arcade</button>
-        <button class="sys-tab" data-tab="user" type="button">My ROMs</button>
-      </nav>
-      <span id="core-badge" class="pill pill-muted">mGBA: Loading</span>
-    </div>
-
-    <div class="sys-status">
-      <button id="vault-btn" class="pill pill-btn" type="button" title="Personal Firebase Vault">🔒 Vault</button>
-      <button id="tv-lite-btn" class="pill pill-btn" type="button" title="Toggle TV Lite Mode (Fire TV / Low-Power)">📺 TV Lite: OFF</button>
-      <button id="sfx-btn" class="pill pill-btn" type="button" title="Toggle PS5 UI Sounds">SFX: ON</button>
-      <button id="fullscreen-btn" class="pill pill-btn" type="button" title="Toggle Fullscreen (F)">⛶ Fullscreen</button>
-      <span id="input-badge" class="pill">Keyboard</span>
-      <span id="net-badge" class="pill pill-muted">Offline</span>
-      <span id="sys-clock" class="clock">--:--</span>
-      <span class="profile-chip" title="Local Profile">P1</span>
-    </div>
-  </header>
-
-  <!-- Corner Pairing Badge (auto-hides once phone connects) -->
-  <aside id="pairing-badge" class="pairing-badge" aria-label="Phone Controller Pairing">
-    <div class="pairing-main">
-      <div class="pairing-qr-wrap">
-        <canvas id="pairing-qr" width="148" height="148"></canvas>
+  <!-- Strict 100dvh x 100dvw Overscan-Safe Shell (5% TV Guard) -->
+  <div class="tv-safe-shell" id="tv-safe-shell">
+    <!-- BAND 1: Compact Top Status Strip -->
+    <header class="sys-bar">
+      <div class="sys-brand">
+        <span class="brand-mark">GBA CONSOLE</span>
+        <nav class="sys-tabs" aria-label="Library Filter">
+          <button class="sys-tab is-active" data-tab="all" type="button">ALL</button>
+          <button class="sys-tab" data-tab="homebrew" type="button">ARCADE</button>
+          <button class="sys-tab" data-tab="user" type="button">MY ROMS</button>
+        </nav>
+        <span id="core-badge" class="pill pill-muted">mGBA INIT</span>
       </div>
-      <div class="pairing-info">
-        <div class="pairing-label">PAIR DUALSENSE PHONE</div>
-        <div id="pairing-code" class="pairing-code">----</div>
-        <div class="pairing-hint">Scan QR or open <code>/pad</code></div>
+
+      <div class="sys-status">
+        <button id="vault-btn" class="pill pill-btn" type="button" title="Personal Firebase Vault">VAULT</button>
+        <button id="pair-phone-btn" class="pill pill-btn is-active-pill" type="button" title="Show/Hide Phone QR Pairing" aria-pressed="true">PAIR PHONE</button>
+        <button id="sfx-btn" class="pill pill-btn" type="button" title="Toggle UI Sounds">SFX: ON</button>
+        <button id="fullscreen-btn" class="pill pill-btn" type="button" title="Toggle Fullscreen (F)">FULLSCREEN</button>
+        <span id="input-badge" class="pill">KEY</span>
+        <span id="net-badge" class="pill pill-muted">OFFLINE</span>
+        <span id="sys-clock" class="clock">--:--</span>
       </div>
-    </div>
-    <div id="pairing-url" class="pairing-url">Detecting LAN URL...</div>
-  </aside>
+    </header>
 
-  <!-- PS5-Style Home Dashboard -->
-  <main id="dashboard" class="dashboard">
-    <section class="carousel-section" aria-label="Game Library">
-      <div id="game-carousel" class="game-carousel" role="listbox" aria-label="Games"></div>
-    </section>
+    <!-- BAND 2: Horizontal Game Tile Rail + Hero + Inline QR Pairing Card -->
+    <main id="dashboard" class="dashboard">
+      <section class="carousel-section" aria-label="Game Library">
+        <div id="game-carousel" class="game-carousel" role="listbox" aria-label="Games"></div>
+      </section>
 
-    <section class="hero-section">
-      <div class="hero-meta">
-        <div class="hero-badges">
-          <span id="hero-tag" class="hero-tag">FREE TO PLAY</span>
-          <span id="hero-playtime" class="hero-playtime hidden">0m played</span>
-        </div>
-        <h1 id="hero-title" class="hero-title">NEON BREAKER</h1>
-        <p id="hero-subtitle" class="hero-subtitle">
-          60 FPS Neon Brick Breaker with GBA chiptune SFX.
-        </p>
-        <div class="hero-actions">
-          <button id="hero-primary-btn" class="btn btn-primary" type="button">
-            <span>Play</span>
-          </button>
-          <button id="hero-secondary-btn" class="btn btn-ghost hidden" type="button">
-            <span>Remove ROM</span>
-          </button>
-          <div id="hero-state-card" class="hero-state-card hidden">
-            <img id="hero-state-thumb" alt="Last Save State" />
-            <div>
-              <div class="hsc-label">SAVED STATE</div>
-              <div id="hero-state-time" class="hsc-time">--:--</div>
+      <div class="hero-split">
+        <section class="hero-section">
+          <div class="hero-meta">
+            <div class="hero-badges">
+              <span id="hero-tag" class="hero-tag">FREE TO PLAY</span>
+              <span id="hero-playtime" class="hero-playtime hidden">0m played</span>
+            </div>
+            <h1 id="hero-title" class="hero-title">NEON BREAKER</h1>
+            <p id="hero-subtitle" class="hero-subtitle">
+              60 FPS Neon Brick Breaker tuned for exact 59.7275 Hz pacing.
+            </p>
+            <div class="hero-actions">
+              <button id="hero-primary-btn" class="btn btn-primary" type="button">
+                <span>PLAY NOW</span>
+              </button>
+              <button id="hero-secondary-btn" class="btn btn-ghost hidden" type="button">
+                <span>REMOVE ROM</span>
+              </button>
+              <div id="hero-state-card" class="hero-state-card hidden">
+                <img id="hero-state-thumb" alt="Last Save State" />
+                <div>
+                  <div class="hsc-label">SAVED STATE</div>
+                  <div id="hero-state-time" class="hsc-time">--:--</div>
+                </div>
+              </div>
             </div>
           </div>
-        </div>
+        </section>
+
+        <!-- Clean Inline QR Phone-Controller Pairing Panel (never overlaps UI) -->
+        <aside id="pairing-badge" class="pairing-badge" aria-label="Phone Controller Pairing">
+          <div class="pairing-main">
+            <div class="pairing-qr-wrap">
+              <canvas id="pairing-qr" width="132" height="132"></canvas>
+            </div>
+            <div class="pairing-info">
+              <div class="pairing-label">PAIR PHONE PAD</div>
+              <div id="pairing-code" class="pairing-code">----</div>
+              <div class="pairing-hint">SCAN QR OR VISIT <code>/pad</code></div>
+              <div id="pairing-url" class="pairing-url">RESOLVING ORIGIN...</div>
+            </div>
+          </div>
+        </aside>
       </div>
 
+      <input id="rom-file-input" type="file" accept=".gba,.bin" hidden />
+    </main>
+
+    <!-- BAND 3: Slim Bottom Action / D-Pad Hint Bar -->
+    <footer class="bottom-bar" aria-label="Remote navigation controls">
       <div class="hero-hints">
-        <span><kbd>↑</kbd><kbd>↓</kbd><kbd>←</kbd><kbd>→</kbd> Navigate All UI</span>
-        <span><kbd>Q</kbd><kbd>E</kbd> / <kbd>L</kbd><kbd>R</kbd> Switch Tab</span>
-        <span><kbd>Enter</kbd> / <kbd>A</kbd> Select</span>
-        <span><kbd>F</kbd> Fullscreen</span>
-        <span><kbd>Esc</kbd> / <kbd>Home</kbd> Control Center</span>
+        <span><kbd>←</kbd><kbd>→</kbd> SELECT GAME</span>
+        <span><kbd>↑</kbd> TOP BAR</span>
+        <span><kbd>↓</kbd> ACTIONS</span>
+        <span><kbd>ENTER</kbd> LAUNCH</span>
+        <span><kbd>B</kbd> / <kbd>ESC</kbd> BACK</span>
+        <span><kbd>F</kbd> FULLSCREEN</span>
       </div>
-    </section>
+      <div class="legal-tag">BYO LICENSED .GBA + OPEN HOMEBREW</div>
+    </footer>
+  </div>
 
-    <input id="rom-file-input" type="file" accept=".gba,.bin" hidden />
-  </main>
-
-  <!-- Fullscreen Emulation Stage -->
+  <!-- Fullscreen Emulation Stage (Safe-Zone Framed 3:2 Pixel Canvas) -->
   <section id="game-stage" class="game-stage hidden" aria-label="Game Screen">
     <div id="screen-frame" class="screen-frame">
       <canvas id="gba-canvas" width="240" height="160"></canvas>
@@ -104,20 +110,21 @@
     </div>
 
     <div class="stage-hud">
-      <button id="hud-fps" class="hud-chip hud-btn" type="button" title="Toggle FPS / Frame-Time Readout">60 FPS</button>
-      <span id="hud-speed" class="hud-chip">1x</span>
-      <span id="hud-transport" class="hud-chip">Local</span>
-      <button id="hud-menu-btn" class="hud-chip hud-btn" type="button">Esc · Control Center</button>
+      <button id="hud-fps" class="hud-chip hud-btn" type="button" title="Toggle FPS Readout">59.7 HZ</button>
+      <span id="hud-speed" class="hud-chip">1X</span>
+      <span id="hud-transport" class="hud-chip">LOCAL</span>
+      <button id="hud-scale-btn" class="hud-chip hud-btn" type="button" title="Toggle 3:2 Integer Fit vs Safe Fill">FIT 3:2</button>
+      <button id="hud-menu-btn" class="hud-chip hud-btn" type="button">ESC · MENU</button>
     </div>
   </section>
 
-  <!-- PS5 Control Center Overlay -->
+  <!-- Control Center Overlay (Pause Menu) -->
   <div id="control-center" class="control-center hidden" role="dialog" aria-modal="true" aria-label="Control Center">
     <div class="cc-backdrop"></div>
     <div class="cc-dock">
       <div class="cc-header">
         <div>
-          <div class="cc-eyebrow">CONTROL CENTER</div>
+          <div class="cc-eyebrow">CONSOLE CONTROL CENTER</div>
           <div id="cc-game-name" class="cc-title">Paused</div>
         </div>
         <div id="cc-save-preview" class="cc-save-preview hidden">
@@ -128,68 +135,59 @@
 
       <div id="cc-actions" class="cc-actions">
         <button class="cc-card" data-action="resume" type="button">
-          <span class="cc-icon">▶</span>
-          <span class="cc-label">Resume</span>
-          <span class="cc-sub">Back to game</span>
+          <span class="cc-label">RESUME</span>
+          <span class="cc-sub">Return to game</span>
         </button>
         <button class="cc-card" data-action="quicksave" type="button">
-          <span class="cc-icon">⬇</span>
-          <span class="cc-label">Quick Save</span>
+          <span class="cc-label">QUICK SAVE</span>
           <span class="cc-sub">State + Thumbnail</span>
         </button>
         <button class="cc-card" data-action="quickload" type="button">
-          <span class="cc-icon">↺</span>
-          <span class="cc-label">Quick Load</span>
+          <span class="cc-label">QUICK LOAD</span>
           <span class="cc-sub" id="cc-sub-load">No state</span>
         </button>
         <button class="cc-card" data-action="rewind" type="button">
-          <span class="cc-icon">⏪</span>
-          <span class="cc-label">Rewind</span>
+          <span class="cc-label">REWIND</span>
           <span class="cc-sub" id="cc-sub-rewind">Off</span>
         </button>
         <button class="cc-card" data-action="speed" type="button">
-          <span class="cc-icon">⚡</span>
-          <span class="cc-label">Speed</span>
+          <span class="cc-label">SPEED</span>
           <span class="cc-sub" id="cc-sub-speed">1x</span>
         </button>
+        <button class="cc-card" data-action="scale" type="button">
+          <span class="cc-label">SCALING</span>
+          <span class="cc-sub" id="cc-sub-scale">FIT 3:2</span>
+        </button>
         <button class="cc-card" data-action="filter" type="button">
-          <span class="cc-icon">▦</span>
-          <span class="cc-label">Display</span>
+          <span class="cc-label">DISPLAY</span>
           <span class="cc-sub" id="cc-sub-filter">Pixel Crisp</span>
         </button>
         <button class="cc-card" data-action="fps" type="button">
-          <span class="cc-icon">⏱</span>
-          <span class="cc-label">FPS Readout</span>
-          <span class="cc-sub" id="cc-sub-fps">On</span>
+          <span class="cc-label">FPS HUD</span>
+          <span class="cc-sub" id="cc-sub-fps">Detailed</span>
         </button>
         <button class="cc-card" data-action="mute" type="button">
-          <span class="cc-icon">🔊</span>
-          <span class="cc-label">Audio</span>
+          <span class="cc-label">GAME AUDIO</span>
           <span class="cc-sub" id="cc-sub-mute">Unmuted</span>
         </button>
         <button class="cc-card" data-action="sfx" type="button">
-          <span class="cc-icon" id="cc-icon-sfx">🎵</span>
           <span class="cc-label">UI SFX</span>
           <span class="cc-sub" id="cc-sub-sfx">SFX: ON</span>
         </button>
         <button class="cc-card" data-action="fullscreen" type="button">
-          <span class="cc-icon" id="cc-icon-fullscreen">⛶</span>
-          <span class="cc-label">Fullscreen</span>
+          <span class="cc-label">FULLSCREEN</span>
           <span class="cc-sub" id="cc-sub-fullscreen">Enter Fullscreen</span>
         </button>
         <button class="cc-card" data-action="tvlite" type="button">
-          <span class="cc-icon" id="cc-icon-tvlite">📺</span>
-          <span class="cc-label">TV Lite Mode</span>
-          <span class="cc-sub" id="cc-sub-tvlite">Off</span>
+          <span class="cc-label">TV LITE</span>
+          <span class="cc-sub" id="cc-sub-tvlite">On</span>
         </button>
         <button class="cc-card" data-action="vault" type="button">
-          <span class="cc-icon" id="cc-icon-vault">🔒</span>
-          <span class="cc-label">Vault</span>
+          <span class="cc-label">PIN VAULT</span>
           <span class="cc-sub" id="cc-sub-vault">Locked</span>
         </button>
         <button class="cc-card cc-card-danger" data-action="home" type="button">
-          <span class="cc-icon">⌂</span>
-          <span class="cc-label">Return Home</span>
+          <span class="cc-label">EXIT TO HOME</span>
           <span class="cc-sub">Save SRAM &amp; Exit</span>
         </button>
       </div>
@@ -200,8 +198,8 @@
   <div id="vault-pin-modal" class="modal-overlay hidden" role="dialog" aria-modal="true" aria-label="Unlock Personal Vault">
     <div class="modal-card">
       <div class="cc-eyebrow">PERSONAL FIREBASE VAULT</div>
-      <h2 class="modal-title">Enter 4-Digit PIN</h2>
-      <p class="modal-desc">Unlocks your private Firestore ROM &amp; .sav library on this browser.</p>
+      <h2 class="modal-title">ENTER 4-DIGIT PIN</h2>
+      <p class="modal-desc">Unlocks your private Firestore ROM &amp; .sav cloud sync.</p>
       <div class="pin-row" id="vault-pin-row">
         <input class="pin-digit" type="password" inputmode="numeric" maxlength="1" pattern="[0-9]*" autocomplete="off" aria-label="PIN Digit 1" />
         <input class="pin-digit" type="password" inputmode="numeric" maxlength="1" pattern="[0-9]*" autocomplete="off" aria-label="PIN Digit 2" />
@@ -219,13 +217,13 @@
         <button class="pin-key" data-pin-key="7" type="button">7</button>
         <button class="pin-key" data-pin-key="8" type="button">8</button>
         <button class="pin-key" data-pin-key="9" type="button">9</button>
-        <button class="pin-key pin-key-fn" data-pin-key="del" type="button">⌫</button>
+        <button class="pin-key pin-key-fn" data-pin-key="del" type="button">DEL</button>
         <button class="pin-key" data-pin-key="0" type="button">0</button>
         <button class="pin-key pin-key-fn" data-pin-key="ok" type="button">OK</button>
       </div>
       <div class="modal-actions">
-        <button id="vault-pin-cancel" class="btn btn-ghost" type="button">Cancel</button>
-        <button id="vault-pin-submit" class="btn btn-primary" type="button">Unlock</button>
+        <button id="vault-pin-cancel" class="btn btn-ghost" type="button">CANCEL</button>
+        <button id="vault-pin-submit" class="btn btn-primary" type="button">UNLOCK</button>
       </div>
     </div>
   </div>
@@ -235,28 +233,28 @@
     <div class="modal-card modal-card-wide">
       <div class="vault-modal-head">
         <div>
-          <div class="cc-eyebrow">PERSONAL FIREBASE VAULT · UNLOCKED</div>
-          <h2 class="modal-title">Upload to Firebase Vault</h2>
+          <div class="cc-eyebrow">PERSONAL FIREBASE VAULT // UNLOCKED</div>
+          <h2 class="modal-title">CLOUD VAULT SYNC</h2>
           <div id="vault-uid-label" class="modal-desc">Anonymous Auth Active</div>
         </div>
         <div class="vault-head-btns">
-          <button id="vault-sync-btn" class="pill pill-btn" type="button">Sync List</button>
-          <button id="vault-lock-btn" class="pill pill-btn pill-danger" type="button">Lock Vault</button>
+          <button id="vault-sync-btn" class="pill pill-btn" type="button">SYNC</button>
+          <button id="vault-lock-btn" class="pill pill-btn pill-danger" type="button">LOCK</button>
         </div>
       </div>
 
       <div class="vault-form">
         <label class="vault-field">
-          <span>Game Title</span>
-          <input id="vault-title-input" type="text" placeholder="My GBA Game" maxlength="64" />
+          <span>GAME TITLE</span>
+          <input id="vault-title-input" type="text" placeholder="My Licensed GBA Game" maxlength="64" />
         </label>
         <div class="vault-pickers">
           <label class="vault-picker-btn">
-            <span id="vault-rom-label">Choose .gba ROM</span>
+            <span id="vault-rom-label">CHOOSE .GBA ROM</span>
             <input id="vault-rom-input" type="file" accept=".gba,.bin" hidden />
           </label>
           <label class="vault-picker-btn">
-            <span id="vault-cover-label">Optional Cover (.png/.jpg)</span>
+            <span id="vault-cover-label">OPTIONAL COVER (.PNG/.JPG)</span>
             <input id="vault-cover-input" type="file" accept="image/png,image/jpeg,image/webp" hidden />
           </label>
         </div>
@@ -267,13 +265,13 @@
       </div>
 
       <div class="modal-actions">
-        <button id="vault-close-btn" class="btn btn-ghost" type="button">Close</button>
-        <button id="vault-upload-btn" class="btn btn-primary" type="button">Upload to Vault</button>
+        <button id="vault-close-btn" class="btn btn-ghost" type="button">CLOSE</button>
+        <button id="vault-upload-btn" class="btn btn-primary" type="button">UPLOAD TO VAULT</button>
       </div>
     </div>
   </div>
 
-  <!-- PS5 Trophy / Notification Toasts -->
+  <!-- Notification Toasts -->
   <div id="toast-stack" class="toast-stack" aria-live="polite"></div>
 
   <script type="module" src="/static/js/console.js"></script>
